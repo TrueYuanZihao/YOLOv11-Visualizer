@@ -29,6 +29,7 @@ import LayerRelations from './components/LayerRelations.jsx';
 import GuidedTour from './components/GuidedTour.jsx';
 import CausalTracePanel from './components/CausalTracePanel.jsx';
 import SamplePicker from './components/SamplePicker.jsx';
+import CounterfactualLab from './components/CounterfactualLab.jsx';
 import { concatBreakdown } from './model/relations.js';
 
 function loadImage(src) {
@@ -103,6 +104,7 @@ export default function App() {
   const [relOpen, setRelOpen] = useState(false);
   const [relSeed, setRelSeed] = useState(null);
   const [guideOpen, setGuideOpen] = useState(false);
+  const [counterfactualOpen, setCounterfactualOpen] = useState(false);
   const [guideDone, setGuideDone] = useState(() => {
     try { return window.localStorage.getItem('yolo11-guide-done') === '1'; } catch (err) { return false; }
   });
@@ -235,7 +237,7 @@ export default function App() {
   /* 空格播放/暂停，← → 逐层（走到检测头后这两键继续一步一步走）；浮层打开或焦点在控件里时不抢键 */
   useEffect(() => {
     const onKey = (e) => {
-      if (headOpen || structureOpen || relOpen || guideOpen) return;
+      if (counterfactualOpen || headOpen || structureOpen || relOpen || guideOpen) return;
       const t = e.target;
       if (t && (t.tagName === 'INPUT' || t.tagName === 'SELECT' || t.tagName === 'TEXTAREA')) return;
       if (e.key === 'ArrowRight') { stepStage(1); e.preventDefault(); }
@@ -244,7 +246,7 @@ export default function App() {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [stepStage, toggleReplay, headOpen, structureOpen, relOpen, guideOpen]);
+  }, [stepStage, toggleReplay, counterfactualOpen, headOpen, structureOpen, relOpen, guideOpen]);
 
   /* 用回放过以后，左侧列表把已经走过的层标出来（走到检测头阶段时 27 层全亮） */
   const passedIds = useMemo(
@@ -268,11 +270,20 @@ export default function App() {
   const clearDetection = useCallback(() => setSelectedDetKey(null), []);
   const openCausalGraph = useCallback(() => setStructureOpen(true), []);
 
+  const openCounterfactual = useCallback(() => {
+    setStructureOpen(false);
+    setHeadOpen(false);
+    setRelOpen(false);
+    setReplay((r) => (r.playing ? { ...r, playing: false } : r));
+    setCounterfactualOpen(true);
+  }, []);
+
   /* ---------- 新手引导 ---------- */
   const closeGuideOverlays = useCallback(() => {
     setHeadOpen(false);
     setStructureOpen(false);
     setRelOpen(false);
+    setCounterfactualOpen(false);
   }, []);
 
   const startGuide = useCallback(() => {
@@ -401,6 +412,14 @@ export default function App() {
   }, []);
 
   useEffect(() => { if (pre && sessionRef.current) runInference(); }, [pre, runInference]);
+
+  /* ---------- 反事实实验台专用真实前向：不改写主工作台 result ---------- */
+  const runCounterfactual = useCallback(async (canvas, signal) => {
+    const sess = sessionRef.current;
+    if (!sess) throw new Error('推理会话尚未就绪');
+    const { data, dims } = toNCHW(canvas);
+    return sess.run(data.slice(), dims, { signal });
+  }, []);
 
   /* ---------- 解码检测框（只依赖原始输出，改阈值不用重跑网络） ---------- */
   const dets = useMemo(() => {
@@ -637,6 +656,7 @@ export default function App() {
     busyRef.current = false;
     setError(null);
     setSelectedDetKey(null);
+    setCounterfactualOpen(false);
     setHeadIdx(null);
     setReplay((r) => (r.playing ? { ...r, playing: false } : r));
     setResult(null);
@@ -721,6 +741,7 @@ export default function App() {
             <span className="guide-mark">?</span>{guideDone ? '复习引导' : '新手引导'}
           </button>
           <button type="button" className="btn accent" data-tour="head-open" disabled={!result} onClick={() => setHeadOpen(true)}>检测头解剖</button>
+          <button type="button" className="btn accent" data-tour="counterfactual-open" disabled={!result || !pre} onClick={openCounterfactual}>反事实实验</button>
           <button type="button" className="btn accent" data-tour="relations-open" disabled={!result || !graph} onClick={() => openRelations(null)}>层间关系</button>
           <button type="button" className="btn accent" data-tour="structure-open" disabled={!graph} onClick={() => setStructureOpen(true)}>网络结构图</button>
           <span
@@ -877,6 +898,22 @@ export default function App() {
           onClose={() => setRelOpen(false)}
           onGoToLayer={(id) => { setRelOpen(false); if (id) setSelId(id); }}
           onOpenHead={result.map.output0 ? () => { setRelOpen(false); setHeadOpen(true); } : null}
+        />
+      ) : null}
+
+      {counterfactualOpen && result && pre ? (
+        <CounterfactualLab
+          layers={layers}
+          meta={meta}
+          imgsz={imgsz}
+          baseMap={result.map}
+          baseDets={dets}
+          baseCanvas={pre.inputCanvas}
+          conf={viz.conf}
+          iou={viz.iou}
+          sceneName={imageName}
+          runCounterfactual={runCounterfactual}
+          onClose={() => setCounterfactualOpen(false)}
         />
       ) : null}
 
