@@ -3,9 +3,10 @@
         一次前向拿到 23 个中间层激活 + output0 -> 解码检测框 -> 各种可视化 */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  loadLayers, loadGraph, buildLayerIndex, MODEL_URL, ORT_WASM_BASE, SAMPLE_URL,
+  loadLayers, loadGraph, buildLayerIndex, MODEL_URL, ORT_WASM_BASE,
 } from './model/layers.js';
-import { createSession } from './model/session.js';
+import { DEFAULT_SAMPLE_ID, SAMPLES, getSampleById, sampleUrl } from './model/samples.js';
+import { createSession, isAbortError } from './model/session.js';
 import { letterbox, toNCHW } from './model/preprocess.js';
 import { decodeDetections, classHistogram } from './model/detect.js';
 import { HEAD_INPUTS } from './model/headAnatomy.js';
@@ -27,6 +28,7 @@ import HeadAnatomy from './components/HeadAnatomy.jsx';
 import LayerRelations from './components/LayerRelations.jsx';
 import GuidedTour from './components/GuidedTour.jsx';
 import CausalTracePanel from './components/CausalTracePanel.jsx';
+import SamplePicker from './components/SamplePicker.jsx';
 import { concatBreakdown } from './model/relations.js';
 
 function loadImage(src) {
@@ -111,6 +113,7 @@ export default function App() {
   const [error, setError] = useState(null);
   const [imageEl, setImageEl] = useState(null);
   const [imageName, setImageName] = useState('');
+  const [activeSampleId, setActiveSampleId] = useState(DEFAULT_SAMPLE_ID);
   const [pre, setPre] = useState(null);        // { lb, inputCanvas, inputTensor }
   const [result, setResult] = useState(null);  // { id, t0, ms, map }
 
@@ -125,6 +128,8 @@ export default function App() {
   const indexRef = useRef({ byId: new Map(), byTensor: new Map() });
   const runIdRef = useRef(0);
   const busyRef = useRef(false);
+  const abortRef = useRef(null);
+  const imageReqRef = useRef(0);
   const fileRef = useRef(null);
 
   const index = useMemo(() => buildLayerIndex(layers), [layers]);
@@ -331,9 +336,11 @@ export default function App() {
         sessionRef.current = sess;
         setViz((v) => ({ ...v, threads: sess.info.threads }));
         setStatus({ phase: 'image', text: '加载示例图片 …' });
-        const img = await loadImage(SAMPLE_URL());
+        const bootSample = getSampleById(DEFAULT_SAMPLE_ID) || SAMPLES[0];
+        const img = await loadImage(sampleUrl(bootSample));
         if (!alive) return;
-        setImageName('street.jpg（示例）');
+        setActiveSampleId(bootSample.id);
+        setImageName(bootSample.file + '（示例）');
         setImageEl(img);
         setStatus({ phase: 'ready', text: '模型与图片就绪' });
       } catch (err) {
@@ -361,13 +368,19 @@ export default function App() {
   const runInference = useCallback(async () => {
     const sess = sessionRef.current;
     const p = preRef.current;
-    if (!sess || !p || busyRef.current) return;
+    if (!sess || !p) return;
+    if (abortRef.current) abortRef.current.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
     const id = ++runIdRef.current;
     busyRef.current = true;
+    setError(null);
     setStatus({ phase: 'running', text: '正在执行前向传播（CPU / wasm）…' });
     try {
       const t0 = performance.now();
-      const outs = await sess.run(p.inputTensor.data.slice(), p.inputTensor.dims);
+      const outs = await sess.run(p.inputTensor.data.slice(), p.inputTensor.dims, {
+        signal: controller.signal,
+      });
       const ms = performance.now() - t0;
       if (id !== runIdRef.current) return;
       setResult({ id, ms, map: outs });
@@ -376,10 +389,14 @@ export default function App() {
         text: '前向完成 · ' + ms.toFixed(0) + ' ms · 拿到 ' + Object.keys(outs).length + ' 个张量',
       });
     } catch (err) {
+      if (isAbortError(err) || id !== runIdRef.current) return;
       setError(err.message || String(err));
       setStatus({ phase: 'error', text: err.message || String(err) });
     } finally {
-      busyRef.current = false;
+      if (abortRef.current === controller) {
+        abortRef.current = null;
+        busyRef.current = false;
+      }
     }
   }, []);
 
@@ -613,29 +630,51 @@ export default function App() {
   }, [view, tensor, shape, energy, viz.stackChannels, viz.colormap, viz.gamma, viz.rangeMode]);
 
   /* ---------- 换图 ---------- */
-  const useSample = useCallback(async () => {
-    try {
-      const img = await loadImage(SAMPLE_URL());
-      setImageName('street.jpg（示例）');
-      setImageEl(img);
-      setResult(null);
-      setStackItems([]);
-    } catch (err) { setError(err.message); }
+  const resetForNewImage = useCallback(() => {
+    runIdRef.current += 1;
+    if (abortRef.current) abortRef.current.abort();
+    abortRef.current = null;
+    busyRef.current = false;
+    setError(null);
+    setSelectedDetKey(null);
+    setHeadIdx(null);
+    setReplay((r) => (r.playing ? { ...r, playing: false } : r));
+    setResult(null);
+    setStackItems([]);
   }, []);
+
+  const selectSample = useCallback(async (sample) => {
+    if (!sample) return;
+    const req = ++imageReqRef.current;
+    resetForNewImage();
+    try {
+      const img = await loadImage(sampleUrl(sample));
+      if (req !== imageReqRef.current) return;
+      setActiveSampleId(sample.id);
+      setImageName(sample.file + '（示例）');
+      setImageEl(img);
+    } catch (err) {
+      if (req === imageReqRef.current) setError(err.message || String(err));
+    }
+  }, [resetForNewImage]);
 
   const onFile = useCallback(async (e) => {
     const f = e.target.files && e.target.files[0];
     if (!f) return;
+    const req = ++imageReqRef.current;
     const url = URL.createObjectURL(f);
+    resetForNewImage();
     try {
       const img = await loadImage(url);
+      if (req !== imageReqRef.current) return;
+      setActiveSampleId(null);
       setImageName(f.name);
       setImageEl(img);
-      setResult(null);
-      setStackItems([]);
-    } catch (err) { setError(err.message); }
+    } catch (err) {
+      if (req === imageReqRef.current) setError(err.message || String(err));
+    }
     finally { URL.revokeObjectURL(url); }
-  }, []);
+  }, [resetForNewImage]);
 
   const onDrop = useCallback((e) => {
     e.preventDefault();
@@ -654,7 +693,12 @@ export default function App() {
   }, []);
 
   return (
-    <div className="app" onDragOver={(e) => e.preventDefault()} onDrop={onDrop}>
+    <div
+      className="app"
+      data-active-sample={activeSampleId || 'custom'}
+      onDragOver={(e) => e.preventDefault()}
+      onDrop={onDrop}
+    >
       <header className="topbar">
         <div className="brand">
           <span className="logo">YOLO11</span>
@@ -666,7 +710,7 @@ export default function App() {
         <div className="topbar-mid" data-tour="topbar-actions">
           <button type="button" className="btn" onClick={() => fileRef.current && fileRef.current.click()}>选择图片</button>
           <input ref={fileRef} type="file" accept="image/*" hidden onChange={onFile} />
-          <button type="button" className="btn ghost" onClick={useSample}>示例图</button>
+          <SamplePicker activeSampleId={activeSampleId} onSelect={selectSample} />
           <button
             type="button"
             className={guideDone ? 'guide-btn is-done' : 'guide-btn'}
@@ -679,12 +723,22 @@ export default function App() {
           <button type="button" className="btn accent" data-tour="head-open" disabled={!result} onClick={() => setHeadOpen(true)}>检测头解剖</button>
           <button type="button" className="btn accent" data-tour="relations-open" disabled={!result || !graph} onClick={() => openRelations(null)}>层间关系</button>
           <button type="button" className="btn accent" data-tour="structure-open" disabled={!graph} onClick={() => setStructureOpen(true)}>网络结构图</button>
-          <span className="pill" title="也可以把图片直接拖到页面上">{imageName || '未选择图片'}</span>
+          <span
+            className="pill topbar-image"
+            data-tour="image-name"
+            data-image-name={imageName || ''}
+            title="也可以把图片直接拖到页面上"
+          >{imageName || '未选择图片'}</span>
         </div>
         <div className="topbar-right">
           {meta ? <span className="pill">imgsz {meta.imgsz}</span> : null}
           {meta ? <span className="pill">{meta.nc} 类 COCO</span> : null}
-          <span className={'pill ' + phaseClass(status.phase)} title={error || status.text}>{status.text}</span>
+          <span
+            className={'pill ' + phaseClass(status.phase)}
+            data-status-phase={status.phase}
+            data-tensor-count={result ? Object.keys(result.map).length : 0}
+            title={error || status.text}
+          >{status.text}</span>
         </div>
       </header>
 
