@@ -414,11 +414,11 @@ export default function App() {
   useEffect(() => { if (pre && sessionRef.current) runInference(); }, [pre, runInference]);
 
   /* ---------- 反事实实验台专用真实前向：不改写主工作台 result ---------- */
-  const runCounterfactual = useCallback(async (canvas, signal) => {
+  const runCounterfactual = useCallback(async (canvas, signal, fetches) => {
     const sess = sessionRef.current;
     if (!sess) throw new Error('推理会话尚未就绪');
     const { data, dims } = toNCHW(canvas);
-    return sess.run(data.slice(), dims, { signal });
+    return sess.run(data.slice(), dims, { signal, fetches });
   }, []);
 
   /* ---------- 解码检测框（只依赖原始输出，改阈值不用重跑网络） ---------- */
@@ -912,6 +912,7 @@ export default function App() {
           conf={viz.conf}
           iou={viz.iou}
           sceneName={imageName}
+          graph={graph}
           runCounterfactual={runCounterfactual}
           onClose={() => setCounterfactualOpen(false)}
         />

@@ -1,14 +1,18 @@
-/* 反事实实验台 · 模式 A：手绘反事实沙盒。
-   在真实 letterbox 输入图上施加像素干预，调用真实 ONNX 全量前向，
-   同步展示检测命运、同层逐点特征差值，以及 m0…m22 的扰动传播分布。 */
+/* 反事实实验台 · 模式 A：手绘反事实沙盒；模式 B：自动遮挡敏感度热力图。
+   模式 A 在真实 letterbox 输入图上施加像素干预并调用全量 25 张量前向；
+   模式 B 按网格逐格遮挡并只取 output0，实时绘制遮挡敏感度双极性热力图。 */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import PerturbCanvas from '../viz/PerturbCanvas.jsx';
+import OcclusionMap from '../viz/OcclusionMap.jsx';
 import { decodeDetections } from '../model/detect.js';
 import { isAbortError } from '../model/session.js';
-import { detectionKey } from '../model/causalTrace.js';
+import { detectionKey, buildCausalTrace } from '../model/causalTrace.js';
 import {
   renderPerturbedCanvas, makePresetOp, diffDetections, layerDiffPlane, computeLayerProfile,
 } from '../model/counterfactual.js';
+import {
+  buildOcclusionGrid, runOcclusionScan, summarizeOcclusion,
+} from '../model/occlusionScan.js';
 import {
   shapeOf, reduceChannels, planeRange, normalizePlane,
 } from '../viz/field.js';
@@ -17,7 +21,18 @@ import { GROUP_COLOR } from '../state/graphLayout.js';
 
 const MODES = [
   { id: 'paint', label: '手绘反事实沙盒' },
+  { id: 'occlusion', label: '遮挡敏感度' },
 ];
+
+const OCC_GRID_OPTIONS = [
+  { size: 4, hint: '16 格 · 快速', patch: 80 },
+  { size: 6, hint: '36 格 · 推荐', patch: 64 },
+  { size: 8, hint: '64 格 · 精细', patch: 48 },
+];
+
+const OCC_PATCH_DEFAULT = { 4: 80, 6: 64, 8: 48 };
+
+const OCC_TRUTH_NOTE = '遮挡敏感度热力图属于前向像素干预归因实验，不是反向传播梯度（Grad-CAM）或自注意力权重；数值受网格密度、遮挡块尺寸与 114 填充灰值影响。';
 
 const TOOL_INFO = [
   { id: 'gray', label: '114 灰块', hint: '与 letterbox 灰边同色' },
@@ -68,6 +83,11 @@ function fmtRel(v) {
   return (v * 100).toFixed(2) + '%';
 }
 
+function rectText(rect) {
+  if (!rect) return '';
+  return [rect.x1, rect.y1, rect.x2, rect.y2].map((v) => Number(v).toFixed(2)).join(',');
+}
+
 function statusText(status, ms, tensorCount) {
   if (status === 'running') return '真实前向中…';
   if (status === 'done') return '真实前向 · ' + ms.toFixed(0) + ' ms · ' + tensorCount + ' 个张量';
@@ -85,6 +105,7 @@ export default function CounterfactualLab({
   conf = 0.25,
   iou = 0.45,
   sceneName = '',
+  graph = null,
   runCounterfactual,
   onClose,
 }) {
@@ -103,16 +124,52 @@ export default function CounterfactualLab({
   const [elapsedMs, setElapsedMs] = useState(0);
   const [error, setError] = useState(null);
 
+  const [activeMode, setActiveMode] = useState('paint');
+
+  const [occGridSize, setOccGridSize] = useState(6);
+  const [occPatchSize, setOccPatchSize] = useState(64);
+  const [occTool, setOccTool] = useState('gray');
+  const [occShowRF, setOccShowRF] = useState(true);
+  const [occShowGrid, setOccShowGrid] = useState(true);
+  const [occHeatOpacity, setOccHeatOpacity] = useState(0.72);
+  const [occCells, setOccCells] = useState([]);
+  const [occDone, setOccDone] = useState(0);
+  const [occTotal, setOccTotal] = useState(36);
+  const [occStatus, setOccStatus] = useState('idle');
+  const [occCurrentCell, setOccCurrentCell] = useState(null);
+  const [occElapsedMs, setOccElapsedMs] = useState(0);
+  const [occSelectedIndex, setOccSelectedIndex] = useState(null);
+  const [occError, setOccError] = useState(null);
+
   const runSeqRef = useRef(0);
   const baseCanvasRef = useRef(baseCanvas);
   const featureCanvasRef = useRef(null);
-  const activeMode = 'paint';
+  const occAbortRef = useRef(null);
+  const occRunSeqRef = useRef(0);
+
+  const resetOcclusion = useCallback((gridOverride) => {
+    occRunSeqRef.current += 1;
+    if (occAbortRef.current) {
+      occAbortRef.current.abort();
+      occAbortRef.current = null;
+    }
+    const n = gridOverride == null ? occGridSize : gridOverride;
+    setOccCells([]);
+    setOccDone(0);
+    setOccTotal(n * n);
+    setOccStatus('idle');
+    setOccCurrentCell(null);
+    setOccElapsedMs(0);
+    setOccSelectedIndex(null);
+    setOccError(null);
+  }, [occGridSize]);
 
   /* ---------- Esc 关闭（与其它整屏浮层一致） ---------- */
   useEffect(() => {
     const onKey = (e) => {
       if (e.key === 'Escape') {
         e.preventDefault();
+        if (occAbortRef.current) occAbortRef.current.abort();
         if (onClose) onClose();
       }
     };
@@ -132,7 +189,8 @@ export default function CounterfactualLab({
     setError(null);
     setFeatureHover(null);
     setTargetKey(baseDets[0] ? detectionKey(baseDets[0]) : null);
-  }, [baseCanvas, baseDets]);
+    resetOcclusion();
+  }, [baseCanvas, baseDets, resetOcclusion]);
 
   /* ---------- 空间层清单：pre + m0…m22 ---------- */
   const spatialLayers = useMemo(
@@ -159,6 +217,12 @@ export default function CounterfactualLab({
     () => (targetKey ? baseDets.find((det) => detectionKey(det) === targetKey) || null : null),
     [baseDets, targetKey],
   );
+
+  const selectTarget = useCallback((key) => {
+    if (!key || key === targetKey) return;
+    setTargetKey(key);
+    resetOcclusion();
+  }, [targetKey, resetOcclusion]);
 
   const baselineRows = useMemo(() => baseDets.map((det) => ({
     baseDet: det,
@@ -192,6 +256,7 @@ export default function CounterfactualLab({
   );
 
   useEffect(() => {
+    if (activeMode !== 'paint') return undefined;
     const runId = ++runSeqRef.current;
     if (!baseCanvas || !pertCanvas) {
       setPertResult(null);
@@ -234,9 +299,13 @@ export default function CounterfactualLab({
       alive = false;
       controller.abort();
     };
-  }, [baseCanvas, pertCanvas, ops.length, runCounterfactual, conf, iou, classNames]);
+  }, [activeMode, baseCanvas, pertCanvas, ops.length, runCounterfactual, conf, iou, classNames]);
 
-  useEffect(() => () => { runSeqRef.current += 1; }, []);
+  useEffect(() => () => {
+    runSeqRef.current += 1;
+    occRunSeqRef.current += 1;
+    if (occAbortRef.current) occAbortRef.current.abort();
+  }, []);
 
   const commitStroke = useCallback((op) => {
     if (!op) return;
@@ -252,6 +321,134 @@ export default function CounterfactualLab({
 
   const undo = useCallback(() => setOps((prev) => prev.slice(0, -1)), []);
   const clearOps = useCallback(() => setOps([]), []);
+
+  /* ---------- 遮挡敏感度扫描：网格、生命周期与结果汇总 ---------- */
+  const occGridCells = useMemo(
+    () => buildOcclusionGrid(imgsz, occGridSize, occPatchSize),
+    [imgsz, occGridSize, occPatchSize],
+  );
+  const occSummary = useMemo(
+    () => summarizeOcclusion(occCells, targetDet),
+    [occCells, targetDet],
+  );
+  const occCausalTrace = useMemo(
+    () => (targetDet ? buildCausalTrace({
+      detection: targetDet,
+      imgsz,
+      output: baseMap ? baseMap.output0 : null,
+      graph,
+    }) : null),
+    [targetDet, imgsz, baseMap, graph],
+  );
+
+  const occRunning = occStatus === 'running';
+  const occTotalDisplay = occTotal || occGridSize * occGridSize;
+  const occProgressPct = occTotalDisplay > 0
+    ? clamp((occDone / occTotalDisplay) * 100, 0, 100)
+    : 0;
+
+  const stopOcclusionScan = useCallback(() => {
+    if (occAbortRef.current) occAbortRef.current.abort();
+  }, []);
+
+  const startOcclusionScan = useCallback(async () => {
+    if (!baseCanvas || !targetDet || occRunning) return;
+    if (occAbortRef.current) occAbortRef.current.abort();
+    const controller = new AbortController();
+    occAbortRef.current = controller;
+    const runId = ++occRunSeqRef.current;
+    const alive = () => runId === occRunSeqRef.current;
+
+    setOccCells([]);
+    setOccDone(0);
+    setOccTotal(occGridSize * occGridSize);
+    setOccCurrentCell(null);
+    setOccSelectedIndex(null);
+    setOccElapsedMs(0);
+    setOccError(null);
+    setOccStatus('running');
+
+    try {
+      const res = await runOcclusionScan({
+        baseCanvas,
+        targetDet,
+        imgsz,
+        gridSize: occGridSize,
+        patchSize: occPatchSize,
+        tool: occTool,
+        signal: controller.signal,
+        runOutput: (canvas, sig) => runCounterfactual(canvas, sig, ['output0']),
+        onCellStart: (cell) => {
+          if (!alive() || controller.signal.aborted) return;
+          setOccCurrentCell({ ...cell });
+        },
+        onProgress: (p) => {
+          if (!alive() || controller.signal.aborted) return;
+          setOccCells(p.grid);
+          setOccDone(p.done);
+          setOccTotal(p.total);
+          setOccElapsedMs(p.elapsedMs);
+        },
+      });
+      if (!alive() || controller.signal.aborted) return;
+      setOccCells(res.cells);
+      setOccDone(res.total);
+      setOccTotal(res.total);
+      setOccElapsedMs(res.elapsedMs);
+      setOccCurrentCell(null);
+      setOccStatus('done');
+    } catch (err) {
+      if (!alive()) return;
+      setOccCurrentCell(null);
+      if (isAbortError(err)) {
+        setOccStatus('stopped');
+        return;
+      }
+      setOccError((err && err.message) || String(err));
+      setOccStatus('error');
+    } finally {
+      if (occAbortRef.current === controller) occAbortRef.current = null;
+      if (alive()) setOccCurrentCell(null);
+    }
+  }, [
+    baseCanvas, targetDet, occRunning, occGridSize, occPatchSize, occTool,
+    imgsz, runCounterfactual,
+  ]);
+
+  const changeOccGrid = useCallback((size) => {
+    resetOcclusion(size);
+    setOccGridSize(size);
+    setOccPatchSize(OCC_PATCH_DEFAULT[size] || occPatchSize);
+  }, [occPatchSize, resetOcclusion]);
+
+  const changeOccPatchSize = useCallback((value) => {
+    resetOcclusion();
+    setOccPatchSize(value);
+  }, [resetOcclusion]);
+
+  const changeOccTool = useCallback((value) => {
+    resetOcclusion();
+    setOccTool(value);
+  }, [resetOcclusion]);
+
+  const switchMode = useCallback((id) => {
+    if (id === activeMode) return;
+    if (occAbortRef.current) occAbortRef.current.abort();
+    setActiveMode(id);
+  }, [activeMode]);
+
+  const sendOcclusionCellToPaint = useCallback((cell) => {
+    if (!cell) return;
+    stopOcclusionScan();
+    setOps([{
+      kind: 'rect',
+      rect: { ...cell.rect },
+      tool: occTool,
+      preset: 'occlusion-cell',
+      cellIndex: cell.index,
+    }]);
+    setActiveMode('paint');
+  }, [occTool, stopOcclusionScan]);
 
   /* ---------- 同层真实激活差值画布 ---------- */
   const baseTensor = selectedLayer && baseMap ? baseMap[selectedLayer.tensor] || null : null;
@@ -395,15 +592,64 @@ export default function CounterfactualLab({
   const featureH = featureData ? featureData.H : imgsz;
   const selectedLayerLabel = selectedLayer ? selectedLayer.id + ' · ' + selectedLayer.name : '—';
 
+  const occStatusText = occStatus === 'running'
+    ? '遮挡扫描 ' + occDone + ' / ' + occTotalDisplay
+    : occStatus === 'done'
+      ? '扫描完成 · ' + Math.round(occElapsedMs) + ' ms'
+      : occStatus === 'stopped'
+        ? '已中止 · ' + occDone + ' / ' + occTotalDisplay
+        : occStatus === 'error'
+          ? '扫描失败'
+          : '未扫描';
+  const headerStatusClass = activeMode === 'paint'
+    ? (status === 'done' ? 'ok' : status === 'running' ? 'run' : status === 'error' ? 'bad' : '')
+    : (occStatus === 'done' ? 'ok' : occStatus === 'running' ? 'run' : occStatus === 'error' ? 'bad' : '');
+  const headerStatusLabel = activeMode === 'paint' ? statusText(status, elapsedMs, tensorCount) : occStatusText;
+  const occTop1 = occSummary.mostSensitive;
+  const occBelowConf = !!(occTop1 && occTop1.pertScore < conf);
+
+  const targetCard = (
+    <section className="cf-card">
+      <div className="cf-card-title">观察目标 <span>{baseDets.length} 个基线框</span></div>
+      <div className="cf-target-list">
+        {baseDets.length ? baseDets.map((det) => {
+          const key = detectionKey(det);
+          return (
+            <button
+              type="button"
+              key={key}
+              className={'cf-target' + (targetKey === key ? ' is-on' : '')}
+              data-cf-target-key={key}
+              onClick={() => selectTarget(key)}
+            >
+              <span>{det.className}</span>
+              <em>{fmtScore(det.score)}</em>
+            </button>
+          );
+        }) : <span className="cf-empty">当前场景没有基线检测框</span>}
+      </div>
+    </section>
+  );
+
   return (
     <div
       className="cf"
       data-cf-root
+      data-cf-active-mode={activeMode}
       data-cf-state={status}
       data-cf-running={running ? 'true' : 'false'}
       data-cf-elapsed-ms={Math.round(elapsedMs)}
       data-cf-run-id={pertResult ? pertResult.runId : 0}
       data-cf-ops={ops.length}
+      data-cf-occ-state={occStatus}
+      data-cf-occ-grid-size={occGridSize}
+      data-cf-occ-done={occDone}
+      data-cf-occ-total={occTotalDisplay}
+      data-cf-occ-elapsed-ms={Math.round(occElapsedMs)}
+      data-cf-occ-max-delta={occSummary.scanned ? occSummary.maxPos.toFixed(6) : '0'}
+      data-cf-occ-top1-intersects={occSummary.topIntersectsTarget ? 'true' : 'false'}
+      data-cf-occ-target-rect={targetDet ? rectText(targetDet) : ''}
+      data-cf-occ-top1-rect={occTop1 ? rectText(occTop1.rect) : ''}
     >
       <header className="cf-head">
         <div className="cf-title">
@@ -416,122 +662,198 @@ export default function CounterfactualLab({
                 key={mode.id}
                 className={'cf-mode-btn' + (activeMode === mode.id ? ' is-on' : '')}
                 data-cf-mode={mode.id}
+                aria-pressed={activeMode === mode.id}
+                onClick={() => switchMode(mode.id)}
               >{mode.label}</button>
             ))}
           </div>
         </div>
         <div className="cf-head-right">
-          <span className={'cf-status ' + (status === 'done' ? 'ok' : status === 'running' ? 'run' : status === 'error' ? 'bad' : '')}>
-            {statusText(status, elapsedMs, tensorCount)}
+          <span className={'cf-status ' + headerStatusClass} data-cf-status>
+            {headerStatusLabel}
           </span>
           <button type="button" className="cf-close" onClick={onClose} title="关闭（Esc）">关闭 Esc</button>
         </div>
       </header>
 
-      {error ? <div className="cf-error">⚠ {error}</div> : null}
+      {activeMode === 'paint' && error ? <div className="cf-error">⚠ {error}</div> : null}
+      {activeMode === 'occlusion' && occError ? <div className="cf-error" data-cf-occ-error>⚠ {occError}</div> : null}
 
       <div className="cf-body">
         <aside className="cf-left">
-          <section className="cf-card">
-            <div className="cf-card-title">干扰工具 <span>像素级干预</span></div>
-            <div className="cf-tools">
-              {TOOL_INFO.map((item) => (
-                <button
-                  type="button"
-                  key={item.id}
-                  className={'cf-tool' + (tool === item.id ? ' is-on' : '')}
-                  data-cf-tool={item.id}
-                  onClick={() => setTool(item.id)}
-                >
-                  <b>{item.label}</b>
-                  <i>{item.hint}</i>
-                </button>
-              ))}
-            </div>
-            <div className="cf-range-row">
-              <span>画笔半径</span>
-              <b>{radius} px</b>
-            </div>
-            <input
-              className="cf-range"
-              type="range"
-              min="12"
-              max="64"
-              step="1"
-              value={radius}
-              data-cf-radius
-              onChange={(e) => setRadius(parseInt(e.target.value, 10))}
-            />
-          </section>
+          {activeMode === 'paint' ? (
+            <>
+              <section className="cf-card">
+                <div className="cf-card-title">干扰工具 <span>像素级干预</span></div>
+                <div className="cf-tools">
+                  {TOOL_INFO.map((item) => (
+                    <button
+                      type="button"
+                      key={item.id}
+                      className={'cf-tool' + (tool === item.id ? ' is-on' : '')}
+                      data-cf-tool={item.id}
+                      onClick={() => setTool(item.id)}
+                    >
+                      <b>{item.label}</b>
+                      <i>{item.hint}</i>
+                    </button>
+                  ))}
+                </div>
+                <div className="cf-range-row">
+                  <span>画笔半径</span>
+                  <b>{radius} px</b>
+                </div>
+                <input
+                  className="cf-range"
+                  type="range"
+                  min="12"
+                  max="64"
+                  step="1"
+                  value={radius}
+                  data-cf-radius
+                  onChange={(e) => setRadius(parseInt(e.target.value, 10))}
+                />
+              </section>
 
-          <section className="cf-card">
-            <div className="cf-card-title">操作历史 <span>已施加 <b data-cf-ops-count>{ops.length}</b> 步</span></div>
-            <div className="cf-actions">
-              <button type="button" className="cf-btn" data-cf-undo onClick={undo} disabled={ops.length === 0}>撤销上一步</button>
-              <button type="button" className="cf-btn" data-cf-clear onClick={clearOps} disabled={ops.length === 0}>清空还原</button>
-            </div>
-            <p className="cf-hint">在左侧画布上按住拖动涂抹；松手后执行一次真实前向。旧推理会被新操作自动取消。</p>
-          </section>
+              <section className="cf-card">
+                <div className="cf-card-title">操作历史 <span>已施加 <b data-cf-ops-count>{ops.length}</b> 步</span></div>
+                <div className="cf-actions">
+                  <button type="button" className="cf-btn" data-cf-undo onClick={undo} disabled={ops.length === 0}>撤销上一步</button>
+                  <button type="button" className="cf-btn" data-cf-clear onClick={clearOps} disabled={ops.length === 0}>清空还原</button>
+                </div>
+                <p className="cf-hint">在左侧画布上按住拖动涂抹；松手后执行一次真实前向。旧推理会被新操作自动取消。</p>
+              </section>
 
-          <section className="cf-card">
-            <div className="cf-card-title">观察目标 <span>{baseDets.length} 个基线框</span></div>
-            <div className="cf-target-list">
-              {baseDets.length ? baseDets.map((det) => {
-                const key = detectionKey(det);
-                return (
+              {targetCard}
+
+              <section className="cf-card">
+                <div className="cf-card-title">快捷反事实实验 <span>替换当前涂抹</span></div>
+                <div className="cf-presets">
                   <button
                     type="button"
-                    key={key}
-                    className={'cf-target' + (targetKey === key ? ' is-on' : '')}
-                    data-cf-target-key={key}
-                    onClick={() => setTargetKey(key)}
+                    className="cf-preset"
+                    data-cf-preset="center"
+                    disabled={!targetDet}
+                    onClick={() => applyPreset('center')}
                   >
-                    <span>{det.className}</span>
-                    <em>{fmtScore(det.score)}</em>
+                    <b>遮盖目标中心</b>
+                    <span>用当前工具覆盖中心 50%×50%</span>
                   </button>
-                );
-              }) : <span className="cf-empty">当前场景没有基线检测框</span>}
-            </div>
-          </section>
+                  <button
+                    type="button"
+                    className="cf-preset"
+                    data-cf-preset="full"
+                    disabled={!targetDet}
+                    onClick={() => applyPreset('full')}
+                  >
+                    <b>遮盖整个目标</b>
+                    <span>用当前工具覆盖完整目标框</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="cf-preset"
+                    data-cf-preset="bg-only"
+                    disabled={!targetDet}
+                    onClick={() => applyPreset('bg-only')}
+                  >
+                    <b>仅保留目标(灰化背景)</b>
+                    <span>检验模型对背景上下文的依赖</span>
+                  </button>
+                </div>
+              </section>
+            </>
+          ) : (
+            <>
+              {targetCard}
 
-          <section className="cf-card">
-            <div className="cf-card-title">快捷反事实实验 <span>替换当前涂抹</span></div>
-            <div className="cf-presets">
-              <button
-                type="button"
-                className="cf-preset"
-                data-cf-preset="center"
-                disabled={!targetDet}
-                onClick={() => applyPreset('center')}
-              >
-                <b>遮盖目标中心</b>
-                <span>用当前工具覆盖中心 50%×50%</span>
-              </button>
-              <button
-                type="button"
-                className="cf-preset"
-                data-cf-preset="full"
-                disabled={!targetDet}
-                onClick={() => applyPreset('full')}
-              >
-                <b>遮盖整个目标</b>
-                <span>用当前工具覆盖完整目标框</span>
-              </button>
-              <button
-                type="button"
-                className="cf-preset"
-                data-cf-preset="bg-only"
-                disabled={!targetDet}
-                onClick={() => applyPreset('bg-only')}
-              >
-                <b>仅保留目标(灰化背景)</b>
-                <span>检验模型对背景上下文的依赖</span>
-              </button>
-            </div>
-          </section>
+              <section className="cf-card">
+                <div className="cf-card-title">扫描网格 <span>{occGridCells.length} 格</span></div>
+                <div className="occ-grid-opts">
+                  {OCC_GRID_OPTIONS.map((opt) => (
+                    <button
+                      type="button"
+                      key={opt.size}
+                      className={'occ-grid-btn' + (occGridSize === opt.size ? ' is-on' : '')}
+                      data-cf-occ-grid={opt.size}
+                      onClick={() => changeOccGrid(opt.size)}
+                    >
+                      <b>{opt.size}×{opt.size}</b>
+                      <i>{opt.hint}</i>
+                    </button>
+                  ))}
+                </div>
+                <div className="cf-range-row">
+                  <span>遮挡块尺寸</span>
+                  <b>{occPatchSize} px</b>
+                </div>
+                <input
+                  className="cf-range"
+                  type="range"
+                  min="24"
+                  max="96"
+                  step="1"
+                  value={occPatchSize}
+                  data-cf-occ-patch
+                  onChange={(e) => changeOccPatchSize(parseInt(e.target.value, 10))}
+                />
+                <div className="cf-range-row">
+                  <span>填充方式</span>
+                  <b>{occTool === 'gray' ? '114 灰块' : '纯黑'}</b>
+                </div>
+                <div className="cf-seg occ-tool-seg">
+                  <button type="button" className={occTool === 'gray' ? 'is-on' : ''} data-cf-occ-tool="gray" onClick={() => changeOccTool('gray')}>114 灰块</button>
+                  <button type="button" className={occTool === 'black' ? 'is-on' : ''} data-cf-occ-tool="black" onClick={() => changeOccTool('black')}>纯黑</button>
+                </div>
+              </section>
+
+              <section className="cf-card">
+                <div className="cf-card-title">遮挡扫描 <span>仅取 output0</span></div>
+                {occRunning ? (
+                  <button type="button" className="cf-btn occ-run-btn is-danger" data-cf-occ-stop onClick={stopOcclusionScan}>停止扫描</button>
+                ) : (
+                  <button type="button" className="cf-btn occ-run-btn is-primary" data-cf-occ-start disabled={!baseCanvas || !targetDet} onClick={startOcclusionScan}>开始遮挡扫描</button>
+                )}
+                <div className="occ-progress" data-cf-occ-progress>
+                  <div className="occ-progress-bar"><i style={{ width: occProgressPct + '%' }} /></div>
+                  <div className="occ-progress-meta">
+                    <span>已完成 <b>{occDone}</b> / {occTotalDisplay}</span>
+                    <span>耗时 {Math.round(occElapsedMs)} ms</span>
+                  </div>
+                </div>
+                <p className="cf-hint">逐格真实前向且只取 output0；可随时停止，已完成格点会保留。</p>
+              </section>
+
+              <section className="cf-card">
+                <div className="cf-card-title">叠加与显示 <span>视图选项</span></div>
+                <label className="cf-check occ-check-block">
+                  <input type="checkbox" checked={occShowRF} data-cf-occ-rf-toggle onChange={(e) => setOccShowRF(e.target.checked)} />
+                  <span>显示近似感受野 (4×stride)</span>
+                </label>
+                <label className="cf-check occ-check-block">
+                  <input type="checkbox" checked={occShowGrid} data-cf-occ-grid-toggle onChange={(e) => setOccShowGrid(e.target.checked)} />
+                  <span>显示网格线</span>
+                </label>
+                <div className="cf-range-row">
+                  <span>热力图透明度</span>
+                  <b>{Math.round(occHeatOpacity * 100)}%</b>
+                </div>
+                <input
+                  className="cf-range"
+                  type="range"
+                  min="0.2"
+                  max="1"
+                  step="0.02"
+                  value={occHeatOpacity}
+                  data-cf-occ-opacity
+                  onChange={(e) => setOccHeatOpacity(parseFloat(e.target.value))}
+                />
+              </section>
+            </>
+          )}
         </aside>
 
         <main className="cf-center">
+          {activeMode === 'paint' ? (
           <div className="cf-pair">
             <section className="cf-pane">
               <div className="cf-pane-head">
@@ -610,7 +932,7 @@ export default function CounterfactualLab({
                   onPointerMove={onFeatureMove}
                   onPointerLeave={() => setFeatureHover(null)}
                 />
-                {featureData && featureView === 'diff' && featureMaxDiff === 0 ? (
+                {featureData && featureView === 'diff' && !running && ops.length === 0 && featureMaxDiff === 0 ? (
                   <span className="cf-zero-badge">Δ = 0 · 未施加干扰</span>
                 ) : null}
                 {featureHover && featureData ? (
@@ -636,9 +958,48 @@ export default function CounterfactualLab({
               </div>
             </section>
           </div>
+          ) : (
+            <section className="cf-pane occ-pane">
+              <div className="cf-pane-head">
+                <b>遮挡敏感度热力图</b>
+                <span className="cf-pane-sub">
+                  {targetDet ? targetDet.className : '—'} · {imgsz}×{imgsz} · {occGridSize}×{occGridSize}
+                </span>
+              </div>
+              <OcclusionMap
+                baseCanvas={baseCanvas}
+                imgsz={imgsz}
+                gridSize={occGridSize}
+                gridCells={occGridCells}
+                scannedCells={occCells}
+                currentCell={occCurrentCell}
+                targetDet={targetDet}
+                causalTrace={occCausalTrace}
+                conf={conf}
+                showReceptiveField={occShowRF}
+                showGrid={occShowGrid}
+                heatOpacity={occHeatOpacity}
+                selectedIndex={occSelectedIndex}
+                onSelectCell={setOccSelectedIndex}
+              />
+              <div className="occ-legend" data-cf-occ-legend>
+                <span className="is-cool">冷蓝：遮挡增分（负贡献）</span>
+                <span className="occ-legend-bar" aria-hidden="true" />
+                <span className="is-warm">暖红：遮挡掉分（关键区域）</span>
+              </div>
+              <div className="cf-footrow">
+                <span className="cf-legend-item"><i className="occ-legend-dash" />近似感受野 4×stride（虚线）</span>
+                <span className="cf-legend-item is-target"><i className="cf-legend-target" />当前观察目标</span>
+                <span className="cf-stat">填充 <b>{occTool === 'gray' ? '114 灰块' : '纯黑'}</b></span>
+                <span className="cf-stat">遮挡块 <b>{occPatchSize} px</b></span>
+              </div>
+            </section>
+          )}
         </main>
 
         <aside className="cf-right">
+          {activeMode === 'paint' ? (
+          <>
           <section className="cf-card">
             <div className="cf-card-title">检测命运对比 <span>原始 → 干扰后</span></div>
             <div className="cf-fate-list">
@@ -659,7 +1020,7 @@ export default function CounterfactualLab({
                     data-cf-delta-score={row.deltaScore.toFixed(6)}
                     data-cf-det-key={row.baseDet ? key : ''}
                     disabled={!row.baseDet}
-                    onClick={() => { if (row.baseDet) setTargetKey(key); }}
+                    onClick={() => { if (row.baseDet) selectTarget(key); }}
                   >
                     <span className="cf-fate-top">
                       <span className="cf-fate-class">{row.className}</span>
@@ -713,6 +1074,98 @@ export default function CounterfactualLab({
           <div className="cf-note">
             这是修改输入像素后的真实前向干预实验，同层特征差值是同一网络同一层的逐点激活变化，不是反向传播梯度或注意力权重。
           </div>
+          </>
+          ) : (
+          <>
+          <section className="cf-card" data-cf-occ-summary>
+            <div className="cf-card-title">扫描概览 <span>{occStatusText}</span></div>
+            <div className="occ-kv">
+              <div><em>观察目标</em><b>{targetDet ? targetDet.className : '—'}</b></div>
+              <div><em>基线分数</em><b>{targetDet ? fmtScore(targetDet.score) : '—'}</b></div>
+              <div><em>最大掉分格点</em><b>{occTop1 ? '(' + occTop1.r + ', ' + occTop1.c + ')' : '—'}</b></div>
+              <div><em>遮后分数</em><b>{occTop1 ? fmtScore(occTop1.pertScore) : '—'}</b></div>
+              <div><em>Δconf</em><b className={occTop1 ? (occTop1.delta > 0 ? 'is-warm' : occTop1.delta < 0 ? 'is-cool' : '') : ''}>{occTop1 ? fmtDelta(occTop1.delta) : '—'}</b></div>
+              <div><em>网格 / 块尺寸</em><b>{occGridSize}×{occGridSize} / {occPatchSize}px</b></div>
+            </div>
+            <div className="occ-threshold-row">
+              <span>当前阈值 {fmtScore(conf)}</span>
+              <b className={occTop1 ? (occBelowConf ? 'is-bad' : 'is-ok') : ''}>
+                {occTop1 ? (occBelowConf ? '跌破阈值，得不到框' : '仍在阈值之上') : '等待扫描'}
+              </b>
+            </div>
+            <div className="cf-footrow">
+              <span className="cf-stat">平均每格 <b>{occDone ? (occElapsedMs / occDone).toFixed(1) + ' ms' : '—'}</b></span>
+              <span className="cf-stat">已扫描 <b>{occDone} / {occTotalDisplay}</b></span>
+              <span className="cf-stat">耗时 <b>{occDone ? Math.round(occElapsedMs) + ' ms' : '—'}</b></span>
+            </div>
+            {occTop1 ? (
+              <p className="cf-hint">
+                最敏感格点 ({occTop1.r}, {occTop1.c}) 的遮挡矩形{occTop1.intersectsTarget ? '与目标框相交' : '位于目标框外'}；Δconf = 基线分数 − 遮后分数。
+              </p>
+            ) : (
+              <p className="cf-hint">选择目标与网格后开始扫描，每格数值均来自真实 output0 前向。</p>
+            )}
+          </section>
+
+          <section className="cf-card" data-cf-occ-top3>
+            <div className="cf-card-title">Top-3 关键敏感区域 <span>按 Δconf 降序</span></div>
+            {occSummary.top3.length ? (
+              <div className="occ-top-list">
+                {occSummary.top3.map((cell, idx) => {
+                  const below = cell.pertScore < conf;
+                  const selected = occSelectedIndex === cell.index;
+                  return (
+                    <div
+                      key={cell.index}
+                      className={'occ-top-row' + (selected ? ' is-selected' : '')}
+                      data-cf-occ-top-row={idx}
+                      data-cf-occ-index={cell.index}
+                      data-cf-occ-r={cell.r}
+                      data-cf-occ-c={cell.c}
+                      data-cf-occ-rect={rectText(cell.rect)}
+                      data-cf-occ-pert-score={cell.pertScore.toFixed(6)}
+                      data-cf-occ-delta={cell.delta.toFixed(6)}
+                      data-cf-occ-below-conf={below ? 'true' : 'false'}
+                      data-cf-occ-intersects={cell.intersectsTarget ? 'true' : 'false'}
+                    >
+                      <button
+                        type="button"
+                        className="occ-top-main"
+                        onClick={() => setOccSelectedIndex(cell.index)}
+                        title="在热力图上高亮该格"
+                      >
+                        <span className="occ-top-rank">#{idx + 1}</span>
+                        <span className="occ-top-coord">格点 ({cell.r}, {cell.c})</span>
+                        <span className="occ-top-delta">Δconf {fmtDelta(cell.delta)}</span>
+                        <span className="occ-top-meta">
+                          <span>遮后 {fmtScore(cell.pertScore)}</span>
+                          <span>{below ? '跌破阈值' : '高于阈值'}</span>
+                          <span>{cell.intersectsTarget ? '与目标框相交' : '目标框外'}</span>
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        className="occ-top-send"
+                        data-cf-occ-to-paint
+                        onClick={() => sendOcclusionCellToPaint(cell)}
+                      >带入沙盒看 23 层扰动</button>
+                    </div>
+                  );
+                })}
+              </div>
+            ) : (
+              <span className="cf-empty">尚未扫描。点击左侧「开始遮挡扫描」逐格计算敏感度。</span>
+            )}
+            {occSummary.mostNegative ? (
+              <p className="cf-hint" data-cf-occ-neg>
+                最负贡献格点 ({occSummary.mostNegative.r}, {occSummary.mostNegative.c})：遮挡后置信度反而上升 {fmtDelta(-occSummary.mostNegative.delta)}（Δconf {fmtDelta(occSummary.mostNegative.delta)}），可能是背景干扰区域。
+              </p>
+            ) : null}
+          </section>
+
+          <div className="cf-note occ-truth-note" data-cf-occ-truth>{OCC_TRUTH_NOTE}</div>
+          </>
+          )}
         </aside>
       </div>
     </div>

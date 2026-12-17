@@ -265,7 +265,7 @@ try {
     initialStreetDone: initial.phase === 'done' && initial.tensors === 25 && initial.detCount > 0,
     topbar1280NoOverflow: initial.topbar.scrollWidth <= initial.topbar.clientWidth,
     topbarSingleRow: initial.topbar.height <= 64,
-    labOpens: !!labInitial && labInitial.modeCount === 1,
+    labOpens: !!labInitial && labInitial.modeCount === 2,
     dualCanvasesVisible: !!labInitial.perturbCanvas?.visible && !!labInitial.featureCanvas?.visible,
     fateTableRendered: labInitial.fateRows.length === initial.detCount,
     profile23Rendered: labInitial.profile.length === 23,
