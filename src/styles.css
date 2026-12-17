@@ -484,7 +484,10 @@ button, input, select { font: inherit; color: inherit; }
 .trace-anchor em { font-style: normal; color: var(--dim); text-align: right; }
 .trace-anchor.is-source em { color: #ffd166; }
 .trace-note { margin: 8px 0 0; color: var(--muted); font-size: 10.5px; line-height: 1.55; }
-.trace-openbtn { width: 100%; margin-top: 9px; border-color: #6a5324; }
+.trace-actions { display: flex; flex-direction: column; gap: 6px; margin-top: 9px; }
+.trace-openbtn { width: 100%; margin-top: 0; border-color: #6a5324; }
+.trace-cfbtn { background: #17324f; border-color: #2c5f92; color: #d6e9ff; }
+.trace-cfbtn:hover { border-color: var(--accent); background: #1b3b5d; }
 
 .graph-tools { position: absolute; right: 12px; top: 12px; display: flex; align-items: center; gap: 4px; }
 .graph-tools button {
@@ -656,6 +659,10 @@ button, input, select { font: inherit; color: inherit; }
 /* 中间视口：检测头输出那条提示里多一个入口 */
 .banner { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; }
 .banner-cta { margin-left: 10px; padding: 4px 10px; font-size: 11.5px; }
+.banner-trace-actions {
+  display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-left: auto;
+}
+.banner-trace-actions .banner-cta { margin-left: 0; }
 
 /* ==================== 层间关系（A/B 对比 + 跳连拆解） ==================== */
 .lr { position: fixed; inset: 0; z-index: 80; display: flex; flex-direction: column; background: var(--bg); }

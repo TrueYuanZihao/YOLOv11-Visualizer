@@ -32,10 +32,11 @@ const STEPS = [
     body: (
       <>
         <p>
-          顶栏左侧负责输入：选择本地图片，或继续使用示例图。中间三个按钮分别是
-          <b>网络结构图</b>、<b>层间关系</b>和<b>检测头解剖</b>。
+          顶栏左侧负责输入：<b>选择图片</b>可上传本地图片，<b>教学场景</b>预设图库可一键切换
+          street / bus / zidane 等经典样本。中间四个按钮分别打开
+          <b>检测头解剖</b>、<b>反事实实验</b>、<b>层间关系</b>和<b>网络结构图</b>。
         </p>
-        <p>右侧的状态标签会告诉你模型尺寸、类别数和本次前向是否完成。</p>
+        <p>“新手引导”随时可以重新打开；右侧的状态标签会告诉你模型尺寸、类别数和本次前向是否完成。</p>
       </>
     ),
     target: '[data-tour="topbar-actions"]',
@@ -237,6 +238,39 @@ const STEPS = [
     done: (ctx) => ctx.traceActive,
   },
   {
+    id: 'counterfactual',
+    chapter: '验证假设',
+    title: (ctx) => (ctx.counterfactualOpen
+      ? '反事实实验台：给预测做一次可证伪实验'
+      : '想知道模型到底在看哪里？做一次反事实实验'),
+    body: (ctx) => (
+      ctx.counterfactualOpen ? (
+        <>
+          <p>
+            <b>手绘反事实沙盒</b>在输入图上涂抹或遮挡，真实前向对比检测命运 Δconf、同层特征差值，
+            以及全网 23 层扰动传播；<b>遮挡敏感度</b>按网格逐格遮挡并只取 output0，
+            生成双极性热力图，还能叠加 4×stride 近似感受野做对照。
+          </p>
+          <p className="tour-note">读完后点“继续”，实验台会自动关闭并中止任何运行中的扫描。</p>
+        </>
+      ) : (
+        <>
+          <p>
+            因果回溯告诉我们信号来自哪些层；反事实实验进一步回答：
+            <b>如果改掉这块像素，模型还会认出它吗？</b>
+          </p>
+          <p className="tour-note">点击顶栏的「反事实实验」打开实验台。</p>
+        </>
+      )
+    ),
+    target: (ctx) => (ctx.counterfactualOpen ? '.cf-center' : '[data-tour="counterfactual-open"]'),
+    placement: (ctx) => (ctx.counterfactualOpen ? 'corner' : 'bottom'),
+    actionText: (ctx) => (ctx.counterfactualOpen
+      ? '实验台已打开：可切换手绘反事实沙盒与遮挡敏感度两种模式'
+      : '点击顶栏的「反事实实验」'),
+    done: (ctx) => ctx.counterfactualOpen,
+  },
+  {
     id: 'replay',
     chapter: '追踪检测',
     title: '让整条链路自己走一遍',
@@ -260,13 +294,15 @@ const STEPS = [
     body: (
       <>
         <p>
-          你现在已经知道：左侧选层，中间看激活，右侧调参数和读结果；
-          结构图、层间关系、检测头解剖分别回答“网络怎么连”“层怎么交互”“框怎么产生”。
+          现在你已经能完整走通一次真实前向：左侧选层，中间看激活，右侧调参数和读检测结果；
+          <b>教学场景</b>可一键切换不同尺度样本；<b>结构图 / 层间关系 / 检测头解剖</b>
+          解释网络连接与框的产生；<b>因果回溯</b>把框反查到三个尺度锚点，
+          <b>反事实实验</b>再用涂抹与遮挡验证模型真正依赖的区域。
         </p>
         <div className="tour-points">
-          <span>先用左侧定位一层</span>
-          <span>再用右侧确认数值和检测结果</span>
-          <span>遇到跨层现象时打开两个深入视图</span>
+          <span>先用教学场景换一张图，观察尺度分布差异</span>
+          <span>再用右侧确认数值与检测结果</span>
+          <span>最后用因果回溯和反事实实验验证假设</span>
         </div>
       </>
     ),

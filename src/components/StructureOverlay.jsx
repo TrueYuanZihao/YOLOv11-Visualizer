@@ -15,7 +15,7 @@ function fmt(v) {
 export default function StructureOverlay({
   graph, meta, selectedId, onSelect, onClose, previewUrl, stats, onGoToLayer,
   previewSource, onPreviewSource, graphMode, onGraphMode,
-  onDissect, causalTrace, inputCanvas,
+  onDissect, causalTrace, inputCanvas, onOpenCounterfactual,
 }) {
   useEffect(() => {
     const onKey = (e) => { if (e.key === 'Escape') onClose(); };
@@ -87,7 +87,12 @@ export default function StructureOverlay({
 
         <aside className="so-detail">
           {causalTrace ? (
-            <CausalTracePanel trace={causalTrace} inputCanvas={inputCanvas} compact />
+            <CausalTracePanel
+              trace={causalTrace}
+              inputCanvas={inputCanvas}
+              compact
+              onOpenCounterfactual={onOpenCounterfactual}
+            />
           ) : null}
           {!node ? <p className="panel-desc">点击图中任意节点查看该层的输入来源、统计与说明。</p> : null}
 

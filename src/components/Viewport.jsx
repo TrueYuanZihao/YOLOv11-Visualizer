@@ -20,6 +20,7 @@ export default function Viewport(props) {
     onOpenRelation, concatInfo,
     replay, onReplayToggle, onReplayStep, onReplaySeek, onReplaySpeed, onReplayReset,
     headStage, causalTrace, onSelectDet, onClearTrace, onOpenCausalGraph,
+    onOpenCounterfactual,
   } = props;
 
   const shownTensor = isDetectLayer ? inputTensor : tensor;
@@ -117,8 +118,20 @@ export default function Viewport(props) {
               预测来自 {causalTrace.sourceId} 的 {causalTrace.sourceScale} 锚点。
               图中彩色格点是三个尺度的位置投影，虚线框是近似感受野。
             </span>
-            {onOpenCausalGraph ? (
-              <button type="button" className="btn accent banner-cta" onClick={onOpenCausalGraph}>查看传播路径</button>
+            {onOpenCausalGraph || onOpenCounterfactual ? (
+              <div className="banner-trace-actions">
+                {onOpenCausalGraph ? (
+                  <button type="button" className="btn accent banner-cta" onClick={onOpenCausalGraph}>查看传播路径</button>
+                ) : null}
+                {onOpenCounterfactual ? (
+                  <button
+                    type="button"
+                    className="btn banner-cta"
+                    data-banner-counterfactual
+                    onClick={onOpenCounterfactual}
+                  >遮挡验证</button>
+                ) : null}
+              </div>
             ) : null}
           </div>
         ) : null}

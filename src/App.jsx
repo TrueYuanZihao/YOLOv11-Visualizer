@@ -105,6 +105,7 @@ export default function App() {
   const [relSeed, setRelSeed] = useState(null);
   const [guideOpen, setGuideOpen] = useState(false);
   const [counterfactualOpen, setCounterfactualOpen] = useState(false);
+  const [counterfactualSeed, setCounterfactualSeed] = useState(null);
   const [guideDone, setGuideDone] = useState(() => {
     try { return window.localStorage.getItem('yolo11-guide-done') === '1'; } catch (err) { return false; }
   });
@@ -270,12 +271,18 @@ export default function App() {
   const clearDetection = useCallback(() => setSelectedDetKey(null), []);
   const openCausalGraph = useCallback(() => setStructureOpen(true), []);
 
-  const openCounterfactual = useCallback(() => {
+  const openCounterfactual = useCallback((seed = null) => {
     setStructureOpen(false);
     setHeadOpen(false);
     setRelOpen(false);
     setReplay((r) => (r.playing ? { ...r, playing: false } : r));
+    setCounterfactualSeed(seed || null);
     setCounterfactualOpen(true);
+  }, []);
+
+  const closeCounterfactual = useCallback(() => {
+    setCounterfactualOpen(false);
+    setCounterfactualSeed(null);
   }, []);
 
   /* ---------- 新手引导 ---------- */
@@ -284,6 +291,7 @@ export default function App() {
     setStructureOpen(false);
     setRelOpen(false);
     setCounterfactualOpen(false);
+    setCounterfactualSeed(null);
   }, []);
 
   const startGuide = useCallback(() => {
@@ -444,6 +452,11 @@ export default function App() {
     }) : null),
     [selectedDet, graph, meta, result],
   );
+
+  const openTraceOcclusion = useCallback(() => {
+    if (!causalTrace) return;
+    openCounterfactual({ mode: 'occlusion', targetKey: causalTrace.key });
+  }, [causalTrace, openCounterfactual]);
 
   useEffect(() => {
     setSelectedDetKey(null);
@@ -657,6 +670,7 @@ export default function App() {
     setError(null);
     setSelectedDetKey(null);
     setCounterfactualOpen(false);
+    setCounterfactualSeed(null);
     setHeadIdx(null);
     setReplay((r) => (r.playing ? { ...r, playing: false } : r));
     setResult(null);
@@ -741,7 +755,7 @@ export default function App() {
             <span className="guide-mark">?</span>{guideDone ? '复习引导' : '新手引导'}
           </button>
           <button type="button" className="btn accent" data-tour="head-open" disabled={!result} onClick={() => setHeadOpen(true)}>检测头解剖</button>
-          <button type="button" className="btn accent" data-tour="counterfactual-open" disabled={!result || !pre} onClick={openCounterfactual}>反事实实验</button>
+          <button type="button" className="btn accent" data-tour="counterfactual-open" disabled={!result || !pre} onClick={() => openCounterfactual()}>反事实实验</button>
           <button type="button" className="btn accent" data-tour="relations-open" disabled={!result || !graph} onClick={() => openRelations(null)}>层间关系</button>
           <button type="button" className="btn accent" data-tour="structure-open" disabled={!graph} onClick={() => setStructureOpen(true)}>网络结构图</button>
           <span
@@ -809,6 +823,7 @@ export default function App() {
           onSelectDet={selectDetection}
           onClearTrace={clearDetection}
           onOpenCausalGraph={openCausalGraph}
+          onOpenCounterfactual={openTraceOcclusion}
         />
 
         <aside className="col-right" data-tour="right-rail">
@@ -817,6 +832,7 @@ export default function App() {
               trace={causalTrace}
               inputCanvas={pre ? pre.inputCanvas : null}
               onOpenGraph={openCausalGraph}
+              onOpenCounterfactual={openTraceOcclusion}
               onClear={clearDetection}
             />
           ) : null}
@@ -878,6 +894,7 @@ export default function App() {
           onGraphMode={setGraphMode}
           causalTrace={causalTrace}
           inputCanvas={pre ? pre.inputCanvas : null}
+          onOpenCounterfactual={openTraceOcclusion}
           onDissect={(from, to) => {
             setStructureOpen(false);
             openRelations({ mode: 'skip', edge: from + '->' + to });
@@ -913,8 +930,9 @@ export default function App() {
           iou={viz.iou}
           sceneName={imageName}
           graph={graph}
+          seed={counterfactualSeed}
           runCounterfactual={runCounterfactual}
-          onClose={() => setCounterfactualOpen(false)}
+          onClose={closeCounterfactual}
         />
       ) : null}
 
@@ -926,6 +944,7 @@ export default function App() {
             structureOpen,
             headOpen,
             relOpen,
+            counterfactualOpen,
             replayPlaying: replay.playing,
             traceActive: !!causalTrace,
             traceClass: causalTrace ? causalTrace.detection.className : null,

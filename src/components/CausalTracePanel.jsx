@@ -21,7 +21,9 @@ function TracePreview({ trace, inputCanvas }) {
   return <canvas ref={ref} className="trace-preview-canvas" />;
 }
 
-export default function CausalTracePanel({ trace, inputCanvas, onOpenGraph, onClear, compact = false }) {
+export default function CausalTracePanel({
+  trace, inputCanvas, onOpenGraph, onOpenCounterfactual, onClear, compact = false,
+}) {
   if (!trace) return null;
   const det = trace.detection;
   return (
@@ -61,10 +63,24 @@ export default function CausalTracePanel({ trace, inputCanvas, onOpenGraph, onCl
         虚线框是按 4×stride 估算的近似感受野。
       </p>
 
-      {onOpenGraph ? (
-        <button type="button" className="btn trace-openbtn" onClick={onOpenGraph}>
-          在网络结构图中查看传播路径
-        </button>
+      {onOpenGraph || onOpenCounterfactual ? (
+        <div className="trace-actions">
+          {onOpenGraph ? (
+            <button type="button" className="btn trace-openbtn" onClick={onOpenGraph}>
+              在网络结构图中查看传播路径
+            </button>
+          ) : null}
+          {onOpenCounterfactual ? (
+            <button
+              type="button"
+              className="btn accent trace-openbtn trace-cfbtn"
+              data-trace-counterfactual
+              onClick={onOpenCounterfactual}
+            >
+              对该目标做遮挡 / 反事实实验
+            </button>
+          ) : null}
+        </div>
       ) : null}
     </div>
   );

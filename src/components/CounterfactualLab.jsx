@@ -88,6 +88,17 @@ function rectText(rect) {
   return [rect.x1, rect.y1, rect.x2, rect.y2].map((v) => Number(v).toFixed(2)).join(',');
 }
 
+function resolveSeedMode(seed) {
+  return seed && (seed.mode === 'paint' || seed.mode === 'occlusion') ? seed.mode : 'paint';
+}
+
+function resolveSeedTarget(baseDets, seedTargetKey) {
+  if (seedTargetKey && baseDets.some((det) => detectionKey(det) === seedTargetKey)) {
+    return seedTargetKey;
+  }
+  return baseDets[0] ? detectionKey(baseDets[0]) : null;
+}
+
 function statusText(status, ms, tensorCount) {
   if (status === 'running') return '真实前向中…';
   if (status === 'done') return '真实前向 · ' + ms.toFixed(0) + ' ms · ' + tensorCount + ' 个张量';
@@ -106,6 +117,7 @@ export default function CounterfactualLab({
   iou = 0.45,
   sceneName = '',
   graph = null,
+  seed = null,
   runCounterfactual,
   onClose,
 }) {
@@ -114,7 +126,7 @@ export default function CounterfactualLab({
   const [tool, setTool] = useState('gray');
   const [radius, setRadius] = useState(24);
   const [ops, setOps] = useState([]);
-  const [targetKey, setTargetKey] = useState(() => (baseDets[0] ? detectionKey(baseDets[0]) : null));
+  const [targetKey, setTargetKey] = useState(() => resolveSeedTarget(baseDets, seed && seed.targetKey));
   const [selectedLayerId, setSelectedLayerId] = useState('m12');
   const [featureView, setFeatureView] = useState('diff');
   const [showOverlay, setShowOverlay] = useState(true);
@@ -124,7 +136,7 @@ export default function CounterfactualLab({
   const [elapsedMs, setElapsedMs] = useState(0);
   const [error, setError] = useState(null);
 
-  const [activeMode, setActiveMode] = useState('paint');
+  const [activeMode, setActiveMode] = useState(() => resolveSeedMode(seed));
 
   const [occGridSize, setOccGridSize] = useState(6);
   const [occPatchSize, setOccPatchSize] = useState(64);
