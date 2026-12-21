@@ -2,7 +2,7 @@
  "meta": {
   "imgsz": 320,
   "source": "public/models/yolo11n_vis.onnx",
-  "onnxNodes": 581,
+  "onnxNodes": 575,
   "modules": 24,
   "generatedBy": "tools/export_graph.py"
  },

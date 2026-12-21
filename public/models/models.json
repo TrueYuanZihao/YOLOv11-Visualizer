@@ -1,0 +1,84 @@
+{
+  "defaultModel": "yolo11n",
+  "models": [
+    {
+      "id": "yolov8n",
+      "name": "YOLOv8n",
+      "shortName": "v8n",
+      "family": "YOLOv8",
+      "year": 2023,
+      "summary": "以 C2f 主干与解耦检测头建立经典 Anchor-Free 基线，采用 DFL 回归与 NMS 后处理。",
+      "highlights": [
+        "C2f 主干",
+        "无 C2PSA 注意力",
+        "DFL + NMS",
+        "23 个可视化模块"
+      ],
+      "weightsSizeMB": 12.71,
+      "modelPath": "models/yolov8n/model.onnx",
+      "layersPath": "models/yolov8n/layers.json",
+      "graphPath": "models/yolov8n/graph.json",
+      "capabilities": {
+        "backboneBlock": "C2f",
+        "hasAttention": false,
+        "end2end": false,
+        "dfl": true,
+        "regMax": 16,
+        "moduleCount": 23
+      }
+    },
+    {
+      "id": "yolo11n",
+      "name": "YOLO11n",
+      "shortName": "11n",
+      "family": "YOLO11",
+      "year": 2024,
+      "summary": "C3k2 主干搭配 SPPF 与 C2PSA 自注意力，兼顾多尺度特征融合与位置敏感建模。",
+      "highlights": [
+        "C3k2 主干",
+        "m10 C2PSA 双头注意力",
+        "DFL + NMS",
+        "24 个可视化模块"
+      ],
+      "weightsSizeMB": 10.6,
+      "modelPath": "models/yolo11n_vis.onnx",
+      "layersPath": "models/layers.json",
+      "graphPath": "models/graph.json",
+      "capabilities": {
+        "backboneBlock": "C3k2",
+        "hasAttention": true,
+        "end2end": false,
+        "dfl": true,
+        "regMax": 16,
+        "moduleCount": 24
+      }
+    },
+    {
+      "id": "yolo26n",
+      "name": "YOLO26n",
+      "shortName": "26n",
+      "family": "YOLO26",
+      "year": 2026,
+      "summary": "C3k2 与 C2PSA 主干配合端到端 One-to-One 检测头，直接输出 300 个框，无 DFL、无 NMS。",
+      "highlights": [
+        "C3k2 主干",
+        "m10 C2PSA 双头注意力",
+        "端到端无 NMS",
+        "无 DFL · regMax=1",
+        "24 个可视化模块"
+      ],
+      "weightsSizeMB": 9.81,
+      "modelPath": "models/yolo26n/model.onnx",
+      "layersPath": "models/yolo26n/layers.json",
+      "graphPath": "models/yolo26n/graph.json",
+      "capabilities": {
+        "backboneBlock": "C3k2",
+        "hasAttention": true,
+        "end2end": true,
+        "dfl": false,
+        "regMax": 1,
+        "moduleCount": 24
+      }
+    }
+  ]
+}

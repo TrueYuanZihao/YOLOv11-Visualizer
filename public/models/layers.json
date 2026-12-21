@@ -94,7 +94,52 @@
    "head": "检测头 Head",
    "output": "输出"
   },
-  "attentionTensor": "/model.10/m/m.0/attn/Softmax_output_0"
+  "attentionTensor": "/model.10/m/m.0/attn/Softmax_output_0",
+  "arch": {
+   "id": "yolo11n",
+   "name": "YOLO11n",
+   "family": "YOLO11",
+   "year": 2024,
+   "backboneBlock": "C3k2",
+   "end2end": false,
+   "dfl": true,
+   "regMax": 16,
+   "boxFormat": "xywh",
+   "headId": "m23",
+   "headInputs": [
+    {
+     "id": "m16",
+     "scale": "P3",
+     "stride": 8
+    },
+    {
+     "id": "m19",
+     "scale": "P4",
+     "stride": 16
+    },
+    {
+     "id": "m22",
+     "scale": "P5",
+     "stride": 32
+    }
+   ],
+   "headRawTensor": null,
+   "headAnchorIndexTensor": null,
+   "attentionLayerId": "m10",
+   "attentionTensor": "/model.10/m/m.0/attn/Softmax_output_0",
+   "defaultLayerId": "m3",
+   "defaultConcatId": "m12",
+   "milestoneIds": [
+    "input",
+    "m4",
+    "m6",
+    "m10",
+    "m16",
+    "m19",
+    "m22"
+   ],
+   "maxDet": 300
+  }
  },
  "layers": [
   {

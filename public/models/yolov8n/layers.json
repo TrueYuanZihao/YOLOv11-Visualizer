@@ -1,0 +1,552 @@
+{
+ "meta": {
+  "imgsz": 320,
+  "dynamic": true,
+  "opset": 17,
+  "nc": 80,
+  "classNames": [
+   "person",
+   "bicycle",
+   "car",
+   "motorcycle",
+   "airplane",
+   "bus",
+   "train",
+   "truck",
+   "boat",
+   "traffic light",
+   "fire hydrant",
+   "stop sign",
+   "parking meter",
+   "bench",
+   "bird",
+   "cat",
+   "dog",
+   "horse",
+   "sheep",
+   "cow",
+   "elephant",
+   "bear",
+   "zebra",
+   "giraffe",
+   "backpack",
+   "umbrella",
+   "handbag",
+   "tie",
+   "suitcase",
+   "frisbee",
+   "skis",
+   "snowboard",
+   "sports ball",
+   "kite",
+   "baseball bat",
+   "baseball glove",
+   "skateboard",
+   "surfboard",
+   "tennis racket",
+   "bottle",
+   "wine glass",
+   "cup",
+   "fork",
+   "knife",
+   "spoon",
+   "bowl",
+   "banana",
+   "apple",
+   "sandwich",
+   "orange",
+   "broccoli",
+   "carrot",
+   "hot dog",
+   "pizza",
+   "donut",
+   "cake",
+   "chair",
+   "couch",
+   "potted plant",
+   "bed",
+   "dining table",
+   "toilet",
+   "tv",
+   "laptop",
+   "mouse",
+   "remote",
+   "keyboard",
+   "cell phone",
+   "microwave",
+   "oven",
+   "toaster",
+   "sink",
+   "refrigerator",
+   "book",
+   "clock",
+   "vase",
+   "scissors",
+   "teddy bear",
+   "hair drier",
+   "toothbrush"
+  ],
+  "weights": "yolov8n.pt",
+  "groups": {
+   "input": "输入",
+   "backbone": "主干 Backbone",
+   "neck": "颈部 Neck",
+   "head": "检测头 Head",
+   "output": "输出"
+  },
+  "attentionTensor": null,
+  "arch": {
+   "id": "yolov8n",
+   "name": "YOLOv8n",
+   "family": "YOLOv8",
+   "year": 2023,
+   "backboneBlock": "C2f",
+   "end2end": false,
+   "dfl": true,
+   "regMax": 16,
+   "boxFormat": "xywh",
+   "headId": "m22",
+   "headInputs": [
+    {
+     "id": "m15",
+     "scale": "P3",
+     "stride": 8
+    },
+    {
+     "id": "m18",
+     "scale": "P4",
+     "stride": 16
+    },
+    {
+     "id": "m21",
+     "scale": "P5",
+     "stride": 32
+    }
+   ],
+   "headRawTensor": null,
+   "headAnchorIndexTensor": null,
+   "attentionLayerId": null,
+   "attentionTensor": null,
+   "defaultLayerId": "m3",
+   "defaultConcatId": "m11",
+   "milestoneIds": [
+    "input",
+    "m4",
+    "m6",
+    "m9",
+    "m15",
+    "m18",
+    "m21"
+   ],
+   "maxDet": 300
+  }
+ },
+ "layers": [
+  {
+   "id": "input",
+   "name": "输入图像",
+   "block": "Input",
+   "group": "input",
+   "stride": 1,
+   "tensor": null,
+   "shape": null,
+   "desc": "原始 RGB 图像，进入网络前会被缩放并 letterbox 到统一尺寸。"
+  },
+  {
+   "id": "pre",
+   "name": "预处理 · Letterbox",
+   "block": "Preprocess",
+   "group": "input",
+   "stride": 1,
+   "tensor": "images",
+   "shape": [
+    "batch",
+    3,
+    "height",
+    "width"
+   ],
+   "desc": "等比缩放 + 灰边填充到正方形，像素归一化到 0~1；这就是网络真正看到的张量。"
+  },
+  {
+   "id": "m0",
+   "name": "Conv k3 s2",
+   "block": "Conv",
+   "group": "backbone",
+   "stride": 2,
+   "tensor": "/model.0/act/Mul_output_0",
+   "shape": [
+    "batch",
+    16,
+    "unk__0",
+    "unk__1"
+   ],
+   "desc": "第一次卷积并把分辨率降一半。学到的多是边缘、色块等低级特征。",
+   "module": 0
+  },
+  {
+   "id": "m1",
+   "name": "Conv k3 s2",
+   "block": "Conv",
+   "group": "backbone",
+   "stride": 4,
+   "tensor": "/model.1/act/Mul_output_0",
+   "shape": [
+    "batch",
+    32,
+    "unk__2",
+    "unk__3"
+   ],
+   "desc": "第二次下采样。感受野变大，开始出现纹理与局部结构。",
+   "module": 1
+  },
+  {
+   "id": "m2",
+   "name": "C2f 特征提取块",
+   "block": "C2f",
+   "group": "backbone",
+   "stride": 4,
+   "tensor": "/model.2/cv2/act/Mul_output_0",
+   "shape": [
+    "batch",
+    32,
+    "unk__12",
+    "unk__13"
+   ],
+   "desc": "通道先分裂再走不同数量的瓶颈分支，最后拼接融合。",
+   "module": 2
+  },
+  {
+   "id": "m3",
+   "name": "Conv k3 s2",
+   "block": "Conv",
+   "group": "backbone",
+   "stride": 8,
+   "tensor": "/model.3/act/Mul_output_0",
+   "shape": [
+    "batch",
+    64,
+    "unk__14",
+    "unk__15"
+   ],
+   "desc": "进入 P3/8 尺度，检测小目标的主力尺度。",
+   "module": 3
+  },
+  {
+   "id": "m4",
+   "name": "C2f 特征提取块",
+   "block": "C2f",
+   "group": "backbone",
+   "stride": 8,
+   "tensor": "/model.4/cv2/act/Mul_output_0",
+   "shape": [
+    "batch",
+    64,
+    "unk__30",
+    "unk__31"
+   ],
+   "desc": "通道数翻倍，语义信息增强，空间细节开始丢失。",
+   "module": 4
+  },
+  {
+   "id": "m5",
+   "name": "Conv k3 s2",
+   "block": "Conv",
+   "group": "backbone",
+   "stride": 16,
+   "tensor": "/model.5/act/Mul_output_0",
+   "shape": [
+    "batch",
+    128,
+    "unk__32",
+    "unk__33"
+   ],
+   "desc": "进入 P4/16 尺度，中等目标的主要尺度。",
+   "module": 5
+  },
+  {
+   "id": "m6",
+   "name": "C2f 特征提取块",
+   "block": "C2f",
+   "group": "backbone",
+   "stride": 16,
+   "tensor": "/model.6/cv2/act/Mul_output_0",
+   "shape": [
+    "batch",
+    128,
+    "unk__48",
+    "unk__49"
+   ],
+   "desc": "深层特征，一个像素已对应原图 16x16 的区域。",
+   "module": 6
+  },
+  {
+   "id": "m7",
+   "name": "Conv k3 s2",
+   "block": "Conv",
+   "group": "backbone",
+   "stride": 32,
+   "tensor": "/model.7/act/Mul_output_0",
+   "shape": [
+    "batch",
+    256,
+    "unk__50",
+    "unk__51"
+   ],
+   "desc": "进入 P5/32 尺度，特征图很小但感受野覆盖整幅图。",
+   "module": 7
+  },
+  {
+   "id": "m8",
+   "name": "C2f 特征提取块",
+   "block": "C2f",
+   "group": "backbone",
+   "stride": 32,
+   "tensor": "/model.8/cv2/act/Mul_output_0",
+   "shape": [
+    "batch",
+    256,
+    "unk__60",
+    "unk__61"
+   ],
+   "desc": "主干最深处，表征的是“那里有什么”而不是“长什么样”。",
+   "module": 8
+  },
+  {
+   "id": "m9",
+   "name": "SPPF 空间金字塔池化",
+   "block": "SPPF",
+   "group": "backbone",
+   "stride": 32,
+   "tensor": "/model.9/cv2/act/Mul_output_0",
+   "shape": [
+    "batch",
+    256,
+    "unk__70",
+    "unk__71"
+   ],
+   "desc": "三次最大池化串行堆叠（感受野 5/9/13）后并联，一次拿到多尺度上下文。",
+   "module": 9
+  },
+  {
+   "id": "m10",
+   "name": "Upsample x2",
+   "block": "Upsample",
+   "group": "neck",
+   "stride": 16,
+   "tensor": "/model.10/Resize_output_0",
+   "shape": [
+    "unk__72",
+    256,
+    "unk__73",
+    "unk__74"
+   ],
+   "desc": "把深层特征放大一倍，准备与 P4 的特征拼接。",
+   "module": 10
+  },
+  {
+   "id": "m11",
+   "name": "Concat (主干 P4)",
+   "block": "Concat",
+   "group": "neck",
+   "stride": 16,
+   "tensor": "/model.11/Concat_output_0",
+   "shape": [
+    "unk__72",
+    384,
+    "unk__73",
+    "unk__74"
+   ],
+   "desc": "与主干第 6 层输出在通道维拼接，把浅层定位信息带进深层。",
+   "module": 11
+  },
+  {
+   "id": "m12",
+   "name": "C2f 融合",
+   "block": "C2f",
+   "group": "neck",
+   "stride": 16,
+   "tensor": "/model.12/cv2/act/Mul_output_0",
+   "shape": [
+    "unk__72",
+    128,
+    "unk__81",
+    "unk__82"
+   ],
+   "desc": "拼接后融合，得到中等尺度特征。",
+   "module": 12
+  },
+  {
+   "id": "m13",
+   "name": "Upsample x2",
+   "block": "Upsample",
+   "group": "neck",
+   "stride": 8,
+   "tensor": "/model.13/Resize_output_0",
+   "shape": [
+    "unk__83",
+    128,
+    "unk__84",
+    "unk__85"
+   ],
+   "desc": "再放大一次，准备与 P3 特征拼接。",
+   "module": 13
+  },
+  {
+   "id": "m14",
+   "name": "Concat (主干 P3)",
+   "block": "Concat",
+   "group": "neck",
+   "stride": 8,
+   "tensor": "/model.14/Concat_output_0",
+   "shape": [
+    "unk__83",
+    192,
+    "unk__84",
+    "unk__85"
+   ],
+   "desc": "与主干第 4 层输出拼接，小目标检测的关键路径。",
+   "module": 14
+  },
+  {
+   "id": "m15",
+   "name": "C2f -> P3 输出",
+   "block": "C2f",
+   "group": "neck",
+   "stride": 8,
+   "tensor": "/model.15/cv2/act/Mul_output_0",
+   "shape": [
+    "unk__83",
+    64,
+    "unk__92",
+    "unk__93"
+   ],
+   "desc": "小目标检测头使用的特征：分辨率最高、细节最丰富。",
+   "module": 15
+  },
+  {
+   "id": "m16",
+   "name": "Conv k3 s2 下采样",
+   "block": "Conv",
+   "group": "neck",
+   "stride": 16,
+   "tensor": "/model.16/act/Mul_output_0",
+   "shape": [
+    "unk__83",
+    64,
+    "unk__94",
+    "unk__95"
+   ],
+   "desc": "自顶向下之后再自底向上，把定位信息带回中层。",
+   "module": 16
+  },
+  {
+   "id": "m17",
+   "name": "Concat (颈部 P4)",
+   "block": "Concat",
+   "group": "neck",
+   "stride": 16,
+   "tensor": "/model.17/Concat_output_0",
+   "shape": [
+    "unk__83",
+    192,
+    "unk__94",
+    "unk__95"
+   ],
+   "desc": "与颈部第 12 层输出拼接。",
+   "module": 17
+  },
+  {
+   "id": "m18",
+   "name": "C2f -> P4 输出",
+   "block": "C2f",
+   "group": "neck",
+   "stride": 16,
+   "tensor": "/model.18/cv2/act/Mul_output_0",
+   "shape": [
+    "unk__83",
+    128,
+    "unk__102",
+    "unk__103"
+   ],
+   "desc": "中目标检测头使用的特征。",
+   "module": 18
+  },
+  {
+   "id": "m19",
+   "name": "Conv k3 s2 下采样",
+   "block": "Conv",
+   "group": "neck",
+   "stride": 32,
+   "tensor": "/model.19/act/Mul_output_0",
+   "shape": [
+    "unk__83",
+    128,
+    "unk__104",
+    "unk__105"
+   ],
+   "desc": "把信息继续带到最深尺度。",
+   "module": 19
+  },
+  {
+   "id": "m20",
+   "name": "Concat (颈部 P5)",
+   "block": "Concat",
+   "group": "neck",
+   "stride": 32,
+   "tensor": "/model.20/Concat_output_0",
+   "shape": [
+    "unk__83",
+    384,
+    "unk__104",
+    "unk__105"
+   ],
+   "desc": "与颈部第 9 层输出拼接。",
+   "module": 20
+  },
+  {
+   "id": "m21",
+   "name": "C2f -> P5 输出",
+   "block": "C2f",
+   "group": "neck",
+   "stride": 32,
+   "tensor": "/model.21/cv2/act/Mul_output_0",
+   "shape": [
+    "unk__83",
+    256,
+    "unk__112",
+    "unk__113"
+   ],
+   "desc": "大目标检测头使用的特征。",
+   "module": 21
+  },
+  {
+   "id": "m22",
+   "name": "Detect 解耦检测头",
+   "block": "Detect",
+   "group": "head",
+   "stride": 0,
+   "tensor": "output0",
+   "shape": [
+    "batch",
+    "Concatoutput0_dim_1",
+    "anchors"
+   ],
+   "desc": "三条尺度分支各自输出 64 通道边框回归(DFL) + 80 通道类别分数。",
+   "module": 22
+  },
+  {
+   "id": "output",
+   "name": "输出层 · NMS 之后",
+   "block": "Output",
+   "group": "output",
+   "stride": 1,
+   "tensor": "output0",
+   "shape": [
+    "batch",
+    "Concatoutput0_dim_1",
+    "anchors"
+   ],
+   "desc": "三个尺度汇总的候选，经置信度筛选与非极大值抑制后得到最终检测框。"
+  }
+ ]
+}
