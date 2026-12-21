@@ -518,7 +518,7 @@ export default function VolStack({
     const view = viewRef.current;
     if (!view || view.disposed) return;
     view.refreshLabels();
-  }, [allLabels, showLabels, mode]);
+  }, [allLabels, showLabels, mode, milestoneSet]);
 
   useEffect(() => {
     const view = viewRef.current;

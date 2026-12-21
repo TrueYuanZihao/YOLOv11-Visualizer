@@ -12,7 +12,7 @@ const SCALE_COLOR = ['#4ea3ff', '#3ee6a4', '#ffb84d'];
 export default function HeadStage(props) {
   const {
     stage, boxes, output, imgsz, inputCanvas, classNames,
-    colormap = 'viridis', gamma = 1,
+    headInputs, colormap = 'viridis', gamma = 1,
   } = props;
 
   const wrapRef = useRef(null);
@@ -34,8 +34,8 @@ export default function HeadStage(props) {
   /* 锚点阶段要按分数给格点着色，这里才算三张尺度的表（其它阶段不需要） */
   const analysis = useMemo(() => {
     if (!stage || stage.kind !== 'anchors' || !output) return null;
-    return analyzeOutput(output, imgsz, classNames);
-  }, [stage, output, imgsz, classNames]);
+    return analyzeOutput(output, imgsz, classNames, headInputs);
+  }, [stage, output, imgsz, classNames, headInputs]);
 
   if (!stage) return null;
 

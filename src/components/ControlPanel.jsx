@@ -1,11 +1,11 @@
 /* 右侧控制面板：可视化参数 + 推理参数 */
 import { COLORMAPS, COLORMAP_LABELS } from '../viz/colormap.js';
 
-function Slider({ label, value, min, max, step, onChange, hint }) {
+function Slider({ label, value, min, max, step, onChange, hint, disabled = false, ...rest }) {
   return (
-    <label className="ctl">
+    <label className={'ctl' + (disabled ? ' is-disabled' : '')} {...rest}>
       <span className="ctl-label">{label}<b>{typeof value === 'number' ? (step < 1 ? value.toFixed(2) : value) : value}</b></span>
-      <input type="range" min={min} max={max} step={step} value={value}
+      <input type="range" min={min} max={max} step={step} value={value} disabled={disabled}
         onChange={(e) => onChange(parseFloat(e.target.value))} />
       {hint ? <span className="ctl-hint">{hint}</span> : null}
     </label>
@@ -36,7 +36,9 @@ function Check({ label, value, onChange }) {
   );
 }
 
-export default function ControlPanel({ viz, setViz, view, channelCount, isDetectLayer, onRerun, onResetView, busy }) {
+export default function ControlPanel({
+  viz, setViz, view, channelCount, isDetectLayer, onRerun, onResetView, busy, end2end = false,
+}) {
   const set = (patch) => setViz((v) => ({ ...v, ...patch }));
   const is3d = view === 'pyramid' || view === 'channels';
 
@@ -110,7 +112,17 @@ export default function ControlPanel({ viz, setViz, view, channelCount, isDetect
 
       <div className="panel-sub">推理参数</div>
       <Slider label="置信度阈值" value={viz.conf} min={0.05} max={0.9} step={0.01} onChange={(v) => set({ conf: v })} />
-      <Slider label="NMS IoU" value={viz.iou} min={0.1} max={0.9} step={0.01} onChange={(v) => set({ iou: v })} />
+      <Slider
+        label="NMS IoU"
+        value={viz.iou}
+        min={0.1}
+        max={0.9}
+        step={0.01}
+        onChange={(v) => set({ iou: v })}
+        disabled={end2end}
+        data-nms-disabled={end2end ? 'true' : 'false'}
+        hint={end2end ? 'One-to-One 端到端头无需 NMS 后处理' : undefined}
+      />
       <button type="button" className="btn" disabled={busy} onClick={onRerun}>
         {busy ? '推理中…' : '重新推理'}
       </button>

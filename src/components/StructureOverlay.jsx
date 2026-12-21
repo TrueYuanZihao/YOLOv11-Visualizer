@@ -13,7 +13,7 @@ function fmt(v) {
 }
 
 export default function StructureOverlay({
-  graph, meta, selectedId, onSelect, onClose, previewUrl, stats, onGoToLayer,
+  graph, meta, arch, selectedId, onSelect, onClose, previewUrl, stats, onGoToLayer,
   previewSource, onPreviewSource, graphMode, onGraphMode,
   onDissect, causalTrace, inputCanvas, onOpenCounterfactual,
 }) {
@@ -52,7 +52,14 @@ export default function StructureOverlay({
     <div className="so">
       <header className="so-head">
         <div className="so-title">
-          <h2>YOLO11 网络结构图</h2>
+          <h2>{arch ? arch.name : 'YOLO11'} 网络结构图</h2>
+          {arch ? <span className="pill">{arch.backboneBlock}</span> : null}
+          {arch ? <span className="pill">{arch.attentionLayerId ? '含 C2PSA' : '无自注意力'}</span> : null}
+          {arch ? (
+            <span className={'pill' + (arch.end2end ? ' ok' : '')}>
+              {arch.end2end ? 'NMS-Free' : 'DFL + NMS'}
+            </span>
+          ) : null}
           <span className="pill">
             {meta.onnxNodes || '—'} 个算子 · {meta.modules || '—'} 个模块 · {graph.edges.length} 条连边
           </span>

@@ -3,13 +3,13 @@
         一次前向拿到 23 个中间层激活 + output0 -> 解码检测框 -> 各种可视化 */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  loadLayers, loadGraph, buildLayerIndex, MODEL_URL, ORT_WASM_BASE,
+  loadModelCatalog, loadLayers, loadGraph, buildLayerIndex, modelUrlOf, normalizeArch,
+  ORT_WASM_BASE,
 } from './model/layers.js';
 import { DEFAULT_SAMPLE_ID, SAMPLES, getSampleById, sampleUrl } from './model/samples.js';
-import { createSession, isAbortError } from './model/session.js';
+import { createSession, switchSession, isAbortError } from './model/session.js';
 import { letterbox, toNCHW } from './model/preprocess.js';
 import { decodeDetections, classHistogram } from './model/detect.js';
-import { HEAD_INPUTS } from './model/headAnatomy.js';
 import { buildCausalTrace, detectionKey } from './model/causalTrace.js';
 import { buildHeadReplay, boxesForStage, HEAD_COLOR } from './model/headReplay.js';
 import { GROUP_COLOR } from './state/graphLayout.js';
@@ -29,6 +29,7 @@ import LayerRelations from './components/LayerRelations.jsx';
 import GuidedTour from './components/GuidedTour.jsx';
 import CausalTracePanel from './components/CausalTracePanel.jsx';
 import SamplePicker from './components/SamplePicker.jsx';
+import ModelPicker from './components/ModelPicker.jsx';
 import CounterfactualLab from './components/CounterfactualLab.jsx';
 import AttentionLab from './components/AttentionLab.jsx';
 import ChallengeDrawer from './components/ChallengeDrawer.jsx';
@@ -109,6 +110,9 @@ const DEFAULT_VIZ = {
 export default function App() {
   const [layers, setLayers] = useState([]);
   const [graph, setGraph] = useState(null);
+  const [catalog, setCatalog] = useState({ defaultModel: 'yolo11n', models: [] });
+  const [activeModelId, setActiveModelId] = useState(null);
+  const [modelLoading, setModelLoading] = useState(true);
   const [structureOpen, setStructureOpen] = useState(false);
   const [headOpen, setHeadOpen] = useState(false);
   const [relOpen, setRelOpen] = useState(false);
@@ -146,6 +150,8 @@ export default function App() {
   const [resetSignal, setResetSignal] = useState(0);
 
   const sessionRef = useRef(null);
+  const switchChainRef = useRef(Promise.resolve());
+  const modelReqRef = useRef(0);
   const indexRef = useRef({ byId: new Map(), byTensor: new Map() });
   const runIdRef = useRef(0);
   const busyRef = useRef(false);
@@ -157,12 +163,9 @@ export default function App() {
 
   const index = useMemo(() => buildLayerIndex(layers), [layers]);
   indexRef.current = index;
+  const arch = useMemo(() => normalizeArch(meta, layers, graph), [meta, layers, graph]);
 
-  const attentionName = useMemo(() => {
-    if (meta && meta.attentionTensor) return meta.attentionTensor;
-    const m10 = layers.find((layer) => layer.id === 'm10');
-    return m10 && m10.attentionTensor ? m10.attentionTensor : null;
-  }, [meta, layers]);
+  const attentionName = useMemo(() => arch.attentionTensor || null, [arch.attentionTensor]);
   const attentionTensor = useMemo(
     () => (result && attentionName && result.map ? result.map[attentionName] || null : null),
     [result, attentionName],
@@ -190,13 +193,33 @@ export default function App() {
   const [headIdx, setHeadIdx] = useState(null);
   const [replay, setReplay] = useState({ playing: false, speed: 1, touched: false });
 
+  /* 双范式检测头共享的原始张量：传统模型即 output0，YOLO26 为 TopK 之前的 headRawTensor */
+  const rawOutput = useMemo(() => {
+    if (!result || !result.map) return null;
+    if (arch.headRawTensor && result.map[arch.headRawTensor]) return result.map[arch.headRawTensor];
+    return result.map.output0 || null;
+  }, [result, arch.headRawTensor]);
+  const anchorIndices = useMemo(() => {
+    if (!result || !result.map || !arch.headAnchorIndexTensor) return null;
+    return result.map[arch.headAnchorIndexTensor] || null;
+  }, [result, arch.headAnchorIndexTensor]);
+
   /* 检测头那几个阶段：候选框与 NMS 过程（和「检测头解剖」共用同一份解码） */
   const head = useMemo(() => buildHeadReplay({
     output: result && result.map.output0 ? result.map.output0 : null,
+    rawOutput,
     imgsz: meta ? meta.imgsz : 320,
     conf: viz.conf,
     iou: viz.iou,
-  }), [result, meta, viz.conf, viz.iou]);
+    end2end: arch.end2end,
+    boxFormat: arch.boxFormat,
+    headInputs: arch.headInputs,
+    anchorIndices,
+    classNames: meta ? meta.classNames : null,
+  }), [
+    result, rawOutput, meta, viz.conf, viz.iou,
+    arch.end2end, arch.boxFormat, arch.headInputs, anchorIndices,
+  ]);
   const headStages = head ? head.stages : NO_STAGES;
   const headStageIdx = headIdx == null ? null : Math.min(headIdx, Math.max(0, headStages.length - 1));
   const headStage = headStageIdx == null ? null : (headStages[headStageIdx] || null);
@@ -302,10 +325,10 @@ export default function App() {
     setSelectedDetKey(detectionKey(det));
     setView('2d');
     setHeadIdx(null);
-    setSelIdRaw('m23');
+    setSelIdRaw(arch.headId);
     setReplay((r) => (r.playing ? { ...r, playing: false } : r));
     setStructureOpen(true);
-  }, []);
+  }, [arch.headId]);
 
   const clearDetection = useCallback(() => setSelectedDetKey(null), []);
   const openCausalGraph = useCallback(() => { setAttentionOpen(false); setStructureOpen(true); }, []);
@@ -357,10 +380,10 @@ export default function App() {
     setSelectedDetKey(null);
     setView('2d');
     setHeadIdx(null);
-    setSelIdRaw('m3');
+    setSelIdRaw(arch.defaultLayerId);
     setReplay((r) => ({ ...r, playing: false }));
     setGuideOpen(true);
-  }, [closeGuideOverlays]);
+  }, [closeGuideOverlays, arch.defaultLayerId]);
 
   const leaveGuideStep = useCallback(() => {
     closeGuideOverlays();
@@ -387,25 +410,38 @@ export default function App() {
 
   const imgsz = meta ? meta.imgsz : 320;
 
-  /* ---------- 启动：结构 -> 模型 -> 样例图 ---------- */
+  /* ---------- 启动：模型目录 -> 结构 -> 模型 -> 样例图 ---------- */
   useEffect(() => {
     let alive = true;
     (async () => {
       try {
+        setStatus({ phase: 'meta', text: '读取模型目录 models.json …' });
+        const cat = await loadModelCatalog();
+        if (!alive) return;
+        setCatalog(cat);
+        const bootSpec = cat.models.find((item) => item.id === cat.defaultModel) || cat.models[0] || null;
+        setActiveModelId(bootSpec ? bootSpec.id : (cat.defaultModel || 'yolo11n'));
         setStatus({ phase: 'meta', text: '读取模型结构 layers.json …' });
-        const data = await loadLayers();
+        const data = await loadLayers(bootSpec);
         if (!alive) return;
         setMeta(data.meta);
         setLayers(data.layers);
+        let g = null;
         try {
-          const g = await loadGraph();
-          if (alive) setGraph(g);
+          g = await loadGraph(bootSpec);
+          if (alive && g) setGraph(g);
         } catch (gErr) {
           console.warn('[boot] graph.json 缺失，结构图不可用：', gErr.message);
         }
-        setStatus({ phase: 'model', text: '加载 yolo11n_vis.onnx（10.6 MB）并初始化 wasm 后端 …' });
+        if (!alive) return;
+        const bootArch = normalizeArch(data.meta, data.layers, g);
+        setSelIdRaw((prev) => (data.layers.some((layer) => layer.id === prev) ? prev : bootArch.defaultLayerId));
+        setStatus({
+          phase: 'model',
+          text: '加载 ' + (bootSpec ? bootSpec.name : 'YOLO11n') + ' ONNX 并初始化 wasm 后端 …',
+        });
         const sess = await createSession({
-          modelUrl: MODEL_URL(),
+          modelUrl: modelUrlOf(bootSpec),
           wasmPaths: ORT_WASM_BASE(),
           numThreads: Math.min(4, navigator.hardwareConcurrency || 1),
         });
@@ -419,9 +455,11 @@ export default function App() {
         setActiveSampleId(bootSample.id);
         setImageName(bootSample.file + '（示例）');
         setImageEl(img);
+        setModelLoading(false);
         setStatus({ phase: 'ready', text: '模型与图片就绪' });
       } catch (err) {
         if (!alive) return;
+        setModelLoading(false);
         setError(err.message || String(err));
         setStatus({ phase: 'error', text: err.message || String(err) });
       }
@@ -434,7 +472,7 @@ export default function App() {
     const lb = letterbox(imageEl, meta.imgsz);
     const { data, dims } = toNCHW(lb.canvas);
     setPre({ lb, inputCanvas: lb.canvas, inputTensor: { dims, data } });
-  }, [imageEl, meta]);
+  }, [imageEl, meta, activeModelId]);
 
   const preRef = useRef(null);
   const metaRef = useRef(null);
@@ -479,6 +517,77 @@ export default function App() {
 
   useEffect(() => { if (pre && sessionRef.current) runInference(); }, [pre, runInference]);
 
+  /* ---------- 切换三代模型：释放旧会话 -> 加载新结构 -> 保留同图并自动前向 ---------- */
+  const switchModel = useCallback((modelId) => {
+    if (!modelId) return Promise.resolve();
+    const spec = catalog.models.find((item) => item.id === modelId);
+    if (!spec) return Promise.resolve();
+    if (modelId === activeModelId && !modelLoading && sessionRef.current) return Promise.resolve();
+
+    const seq = ++modelReqRef.current;
+    runIdRef.current += 1;
+    if (abortRef.current) abortRef.current.abort();
+    abortRef.current = null;
+    busyRef.current = false;
+
+    closeGuideOverlays();
+    setSelectedDetKey(null);
+    setHeadIdx(null);
+    setStackItems([]);
+    setConcatVerify(null);
+    setAttentionSeen(emptyAttentionSeen());
+    setCounterfactualExperiment(null);
+    setCounterfactualSeed(null);
+    setReplay((r) => (r.playing ? { ...r, playing: false } : r));
+    setResult(null);
+    setError(null);
+    setModelLoading(true);
+    setStatus({ phase: 'model', text: '切换至 ' + (spec.name || spec.id) + ' …' });
+
+    const task = async () => {
+      if (seq !== modelReqRef.current) return;
+      try {
+        const data = await loadLayers(spec);
+        if (seq !== modelReqRef.current) return;
+        let g = null;
+        try {
+          g = await loadGraph(spec);
+        } catch (gErr) {
+          console.warn('[switch] graph.json 缺失，结构图不可用：', gErr.message);
+        }
+        if (seq !== modelReqRef.current) return;
+        const nextArch = normalizeArch(data.meta, data.layers, g);
+        setStatus({
+          phase: 'model',
+          text: '加载 ' + (spec.name || spec.id) + ' ONNX 并初始化 wasm 后端 …',
+        });
+        const sess = await switchSession({
+          modelUrl: modelUrlOf(spec),
+          wasmPaths: ORT_WASM_BASE(),
+          numThreads: Math.min(4, navigator.hardwareConcurrency || 1),
+        });
+        if (seq !== modelReqRef.current) return;
+        sessionRef.current = sess;
+        setMeta(data.meta);
+        setLayers(data.layers);
+        setGraph(g);
+        setActiveModelId(spec.id);
+        setSelIdRaw((prev) => (data.layers.some((layer) => layer.id === prev) ? prev : nextArch.defaultLayerId));
+        setViz((v) => ({ ...v, threads: sess.info.threads }));
+        setModelLoading(false);
+      } catch (err) {
+        if (seq !== modelReqRef.current) return;
+        sessionRef.current = null;
+        setError(err.message || String(err));
+        setStatus({ phase: 'error', text: err.message || String(err) });
+        setModelLoading(false);
+      }
+    };
+    const pending = switchChainRef.current.then(task, task);
+    switchChainRef.current = pending.then(() => undefined, () => undefined);
+    return pending;
+  }, [catalog.models, activeModelId, modelLoading, closeGuideOverlays]);
+
   /* ---------- 反事实实验台专用真实前向：不改写主工作台 result ---------- */
   const runCounterfactual = useCallback(async (canvas, signal, fetches) => {
     const sess = sessionRef.current;
@@ -491,9 +600,13 @@ export default function App() {
   const dets = useMemo(() => {
     if (!result || !meta || !result.map.output0) return [];
     return decodeDetections(result.map.output0, {
-      conf: viz.conf, iou: viz.iou, classNames: meta.classNames,
+      conf: viz.conf,
+      iou: viz.iou,
+      classNames: meta.classNames,
+      end2end: arch.end2end,
+      anchorIndices: arch.headAnchorIndexTensor ? result.map[arch.headAnchorIndexTensor] : null,
     });
-  }, [result, meta, viz.conf, viz.iou]);
+  }, [result, meta, viz.conf, viz.iou, arch.end2end, arch.headAnchorIndexTensor]);
 
   const detHist = useMemo(() => classHistogram(dets), [dets]);
 
@@ -506,9 +619,12 @@ export default function App() {
       detection: selectedDet,
       imgsz: meta ? meta.imgsz : 320,
       output: result ? result.map.output0 : null,
+      rawOutput,
       graph,
+      headId: arch.headId,
+      headInputs: arch.headInputs,
     }) : null),
-    [selectedDet, graph, meta, result],
+    [selectedDet, graph, meta, result, rawOutput, arch.headId, arch.headInputs],
   );
 
   const openTraceOcclusion = useCallback(() => {
@@ -725,7 +841,7 @@ export default function App() {
   /* 检测头解剖的三路输入：m16 / m19 / m22 的缩略图与形状（颈部交给检测头的特征图） */
   const headInputs = useMemo(() => {
     if (!result) return [];
-    return HEAD_INPUTS.map((h) => {
+    return arch.headInputs.map((h) => {
       const l = index.byId.get(h.id);
       const t = l ? tensorOf(l) : null;
       if (!t || t.dims.length !== 4) return null;
@@ -743,7 +859,7 @@ export default function App() {
         }).toDataURL('image/png'),
       };
     }).filter(Boolean);
-  }, [result, index, tensorOf, viz.stackSource, viz.colormap, viz.gamma, viz.rangeMode, viz.channel]);
+  }, [result, index, tensorOf, arch.headInputs, viz.stackSource, viz.colormap, viz.gamma, viz.rangeMode, viz.channel]);
 
   useEffect(() => {
     if (shape && viz.channel > shape.C - 1) setViz((v) => ({ ...v, channel: 0 }));
@@ -905,6 +1021,13 @@ export default function App() {
   }, []);
 
   const stackMode = view === 'channels' ? 'channels' : 'pyramid';
+  const attentionMissing = !!meta && !arch.attentionTensor;
+  const attentionTitle = !meta
+    ? '正在读取模型能力…'
+    : attentionMissing
+      ? '当前模型不含 C2PSA 自注意力模块（YOLO11 起新增）'
+      : '查看 ' + (arch.attentionLayerId || 'C2PSA') + ' C2PSA 真实自注意力权重';
+  const modelCapLabel = arch.end2end ? 'NMS-Free' : 'DFL + NMS';
 
   const onPickChannel = useCallback((c) => {
     setViz((v) => ({ ...v, channel: c, mapMode: 'channel' }));
@@ -919,10 +1042,15 @@ export default function App() {
     >
       <header className="topbar">
         <div className="brand">
-          <span className="logo">YOLO11</span>
+          <ModelPicker
+            models={catalog.models}
+            activeModelId={activeModelId}
+            loading={modelLoading}
+            onSelect={switchModel}
+          />
           <div>
-            <h1>特征激活可视化工作坊</h1>
-            <p>真实预训练权重 · 逐层激活 · 3D 特征堆叠</p>
+            <h1>{arch.name} 特征激活工作坊</h1>
+            <p>{arch.family} · {arch.backboneBlock} · {arch.end2end ? 'NMS-Free 端到端' : 'DFL + NMS'} · 真实权重逐层激活</p>
           </div>
         </div>
         <div className="topbar-mid" data-tour="topbar-actions">
@@ -959,9 +1087,10 @@ export default function App() {
               type="button"
               className="btn nav-btn nav-attention"
               data-tour="attention-open"
+              data-capability-missing={attentionMissing ? 'attention' : undefined}
               disabled={!attentionTensor}
               onClick={openAttention}
-              title="查看 m10 C2PSA 真实自注意力权重"
+              title={attentionTitle}
             ><span className="nav-dot" aria-hidden="true" />C2PSA注意</button>
             <button type="button" className="btn nav-btn nav-relations" data-tour="relations-open" disabled={!result || !graph} onClick={() => openRelations(null)}><span className="nav-dot" aria-hidden="true" />层间关系</button>
             <button type="button" className="btn nav-btn nav-structure" data-tour="structure-open" disabled={!graph} onClick={() => setStructureOpen(true)}><span className="nav-dot" aria-hidden="true" />网络结构图</button>
@@ -974,6 +1103,11 @@ export default function App() {
           >{imageName || '未选择图片'}</span>
         </div>
         <div className="topbar-right">
+          <span
+            className={'pill model-cap' + (arch.end2end ? ' ok' : '')}
+            data-model-capability={arch.end2end ? 'nms-free' : 'dfl-nms'}
+            title={arch.end2end ? '端到端 One-to-One 直出，无需 NMS' : 'DFL 回归 + NMS 后处理'}
+          >{modelCapLabel}</span>
           {meta ? <span className="pill">imgsz {meta.imgsz}</span> : null}
           {meta ? <span className="pill">{meta.nc} 类 COCO</span> : null}
           <span
@@ -1019,7 +1153,7 @@ export default function App() {
           headStage={headStage ? {
             stage: headStage,
             boxes: headBoxes,
-            output: result ? result.map.output0 : null,
+            output: rawOutput,
             classNames: meta ? meta.classNames : null,
           } : null}
           onReplayToggle={toggleReplay}
@@ -1028,6 +1162,9 @@ export default function App() {
           onReplaySpeed={setReplaySpeed}
           onReplayReset={resetReplay}
           version={result ? result.id : 0}
+          arch={arch}
+          headInputs={arch.headInputs}
+          milestoneKeys={arch.milestoneIds}
           causalTrace={causalTrace}
           onSelectDet={selectDetection}
           onClearTrace={clearDetection}
@@ -1050,7 +1187,8 @@ export default function App() {
             viz={viz} setViz={setViz} view={view}
             channelCount={shape ? shape.C : 0}
             isDetectLayer={isDetectLayer}
-            busy={status.phase === 'running'}
+            busy={status.phase === 'running' || modelLoading}
+            end2end={arch.end2end}
             onRerun={runInference}
             onResetView={() => setResetSignal((s) => s + 1)}
           />
@@ -1084,13 +1222,14 @@ export default function App() {
           onIou={(v) => setViz((s) => ({ ...s, iou: v }))}
           viz={viz}
           onClose={() => setHeadOpen(false)}
-          onGoToHead={() => { setHeadOpen(false); setSelId('m23'); }}
+          onGoToHead={() => { setHeadOpen(false); setSelId(arch.headId); }}
         />
       ) : null}
 
       {structureOpen && graph ? (
         <StructureOverlay
           graph={graph}
+          arch={arch}
           meta={{ ...graph.meta, ...(meta || {}) }}
           selectedId={selId}
           onSelect={setSelId}

@@ -21,7 +21,7 @@ export default function Viewport(props) {
     onOpenRelation, concatInfo,
     replay, onReplayToggle, onReplayStep, onReplaySeek, onReplaySpeed, onReplayReset,
     headStage, causalTrace, onSelectDet, onClearTrace, onOpenCausalGraph,
-    onOpenCounterfactual, onOpenAttention,
+    onOpenCounterfactual, onOpenAttention, arch, headInputs, milestoneKeys,
   } = props;
 
   const shownTensor = isDetectLayer ? inputTensor : tensor;
@@ -80,6 +80,7 @@ export default function Viewport(props) {
               imgsz={imgsz}
               inputCanvas={inputCanvas}
               classNames={headStage.classNames}
+              headInputs={headInputs}
               colormap={viz.colormap}
               gamma={viz.gamma}
             />
@@ -89,8 +90,12 @@ export default function Viewport(props) {
         {isDetectLayer && !headStage ? (
           <div className="banner">
             <span>
-              这一层是检测头输出，张量形状为 [1, 84, N]（4 个框坐标 + 80 类分数），并不是图像网格。
-              因此这里显示 letterbox 后的输入图 + 真实检测框；上方「检测结果」面板里是所有检出目标。
+              {arch && arch.end2end
+                ? '这一层是端到端检测头输出，张量形状为 [1, ' + (arch.maxDet || 300)
+                  + ', 6]（x1, y1, x2, y2, score, classId），由 One-to-One TopK 直接给出，不经过 NMS。'
+                  + '因此这里显示 letterbox 后的输入图 + 真实检测框；上方「检测结果」面板里是所有检出目标。'
+                : '这一层是检测头输出，张量形状为 [1, 84, N]（4 个框坐标 + 80 类分数），并不是图像网格。'
+                  + '因此这里显示 letterbox 后的输入图 + 真实检测框；上方「检测结果」面板里是所有检出目标。'}
             </span>
             {onOpenHead ? (
               <button type="button" className="btn accent banner-cta" onClick={onOpenHead}>检测头解剖</button>
@@ -112,10 +117,10 @@ export default function Viewport(props) {
           </div>
         ) : null}
 
-        {layer && layer.id === 'm10' && !headStage ? (
+        {layer && layer.attentionTensor && !headStage ? (
           <div className="banner attn-banner">
             <span>
-              这一层是 <b>m10 · C2PSA 位置敏感自注意力</b>：内部在 P5 的 10×10（stride=32）网格上运行 2 头自注意力，
+              这一层是 <b>{layer.id} · C2PSA 位置敏感自注意力</b>：内部在 P5 的 10×10（stride=32）网格上运行 2 头自注意力，
               且仅作用于 Split 拆分出的一半通道（128 / 256）。打开专属视图可查看真实 Softmax 权重、Top-5 关注目标与 Head 差异。
             </span>
             <button
@@ -205,6 +210,7 @@ export default function Viewport(props) {
               onSelect={onSelect}
               autoRotate={viz.autoRotate}
               resetSignal={resetSignal}
+              milestoneKeys={milestoneKeys}
             />
           </div>
         ) : null}
