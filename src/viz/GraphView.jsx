@@ -29,6 +29,11 @@ export default function GraphView({ graph, selectedId, onSelect, layoutKey, mode
     () => (mode === 'arch' ? buildArchLayout(graph) : buildLayout(graph, layoutKey)),
     [graph, layoutKey, mode],
   );
+  const legendBlocks = useMemo(() => {
+    const order = ['Conv', 'C2f', 'C3k2', 'A2C2f', 'SPPF', 'C2PSA', 'Upsample', 'Concat', 'Detect'];
+    const present = new Set(layout.nodes.map((n) => n.block));
+    return order.filter((b) => present.has(b));
+  }, [layout]);
   const [offsets, setOffsets] = useState({});
   const [view, setView] = useState({ x: 0, y: 0, k: 0.75 });
   const [hoverId, setHoverId] = useState(null);
@@ -327,7 +332,7 @@ export default function GraphView({ graph, selectedId, onSelect, layoutKey, mode
       <div className="graph-legend">
         {layout.arch ? (
           <>
-            {['Conv', 'C3k2', 'SPPF', 'Upsample', 'Concat', 'Detect'].map((b) => (
+            {legendBlocks.map((b) => (
               <span key={b}><i style={{ background: BLOCK_COLOR[b] }} />{b}</span>
             ))}
             <span className="sep" />

@@ -809,6 +809,16 @@ button, input, select { font: inherit; color: inherit; }
 .dh-bbox b { font-size: 11.5px; color: #b9d6f5; }
 .dh-bbox span { font-size: 10.5px; color: var(--muted); }
 .dh-bcard-foot { font: 10.5px var(--mono); color: var(--accent-2); }
+.dh-bcard-tag {
+  align-self: flex-start; margin-top: 2px; padding: 1px 6px; border-radius: 999px;
+  border: 1px solid #23634f; background: #0e2a22; color: var(--accent-2); font-size: 9.5px;
+}
+.dh-e2e-card {
+  display: flex; flex-direction: column; gap: 5px; padding: 10px 11px; border-radius: 10px;
+  border: 1px solid #1d5a44; background: linear-gradient(180deg, #0d211e, #0b1620);
+}
+.dh-e2e-line { font: 650 11.5px/1.5 var(--mono); color: #bdfbe6; }
+.dh-e2e-sub { font-size: 10.5px; line-height: 1.5; color: var(--muted); }
 .dh-branches-note { margin: 0; font-size: 11.5px; line-height: 1.6; color: var(--muted); }
 
 /* 锚点网格画布 */
@@ -1774,7 +1784,7 @@ button, input, select { font: inherit; color: inherit; }
 
 /* ==================== 探究式互动实验抽屉 ==================== */
 .challenge-dock {
-  position: fixed; right: 14px; bottom: 14px; z-index: 150;
+  position: fixed; right: 370px; bottom: 14px; z-index: 150;
   display: flex; flex-direction: column; align-items: flex-end; gap: 8px;
   max-width: calc(100vw - 28px); pointer-events: none;
 }
@@ -1887,14 +1897,13 @@ button, input, select { font: inherit; color: inherit; }
 }
 
 @media (max-width: 1400px) {
-  .challenge-dock.is-open { right: 340px; }
+  .challenge-dock, .challenge-dock.is-open { right: 340px; }
   .challenge-drawer { width: 340px; max-height: min(600px, calc(100vh - 76px)); }
   .challenge-toast { max-width: 340px; }
 }
 
 @media (max-width: 760px) {
-  .challenge-dock { right: 10px; bottom: 10px; }
-  .challenge-dock.is-open { right: 10px; }
+  .challenge-dock, .challenge-dock.is-open { right: 10px; bottom: 10px; }
   .challenge-drawer { width: calc(100vw - 20px); max-height: 68vh; }
   .challenge-toast { max-width: calc(100vw - 20px); }
 }

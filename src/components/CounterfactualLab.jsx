@@ -108,6 +108,7 @@ function statusText(status, ms, tensorCount) {
 }
 
 export default function CounterfactualLab({
+  arch = null,
   layers = [],
   meta = null,
   imgsz = 320,
@@ -125,12 +126,13 @@ export default function CounterfactualLab({
   onClose,
 }) {
   const classNames = useMemo(() => (meta && meta.classNames) || [], [meta]);
+  const headRawTensorName = (arch && arch.headRawTensor) || 'output0';
 
   const [tool, setTool] = useState('gray');
   const [radius, setRadius] = useState(24);
   const [ops, setOps] = useState([]);
   const [targetKey, setTargetKey] = useState(() => resolveSeedTarget(baseDets, seed && seed.targetKey));
-  const [selectedLayerId, setSelectedLayerId] = useState('m12');
+  const [selectedLayerId, setSelectedLayerId] = useState(() => (arch && arch.defaultConcatId) || 'm12');
   const [featureView, setFeatureView] = useState('diff');
   const [showOverlay, setShowOverlay] = useState(true);
   const [featureHover, setFeatureHover] = useState(null);
@@ -209,16 +211,17 @@ export default function CounterfactualLab({
 
   /* ---------- 空间层清单：pre + m0…m22 ---------- */
   const spatialLayers = useMemo(
-    () => layers.filter((layer) => layer.id === 'pre' || /^m(?:[0-9]|1[0-9]|2[0-2])$/.test(layer.id)),
+    () => layers.filter((layer) => layer.id === 'pre' || (layer.module != null && layer.group !== 'head')),
     [layers],
   );
   const layerById = useMemo(() => new Map(spatialLayers.map((layer) => [layer.id, layer])), [spatialLayers]);
 
   useEffect(() => {
     if (layerById.has(selectedLayerId)) return;
-    const fallback = layerById.has('m12') ? 'm12' : (spatialLayers[0] ? spatialLayers[0].id : null);
+    const preferred = (arch && arch.defaultConcatId) || 'm12';
+    const fallback = layerById.has(preferred) ? preferred : (spatialLayers[0] ? spatialLayers[0].id : null);
     if (fallback !== selectedLayerId) setSelectedLayerId(fallback);
-  }, [layerById, spatialLayers, selectedLayerId]);
+  }, [layerById, spatialLayers, selectedLayerId, arch]);
 
   const selectedLayer = selectedLayerId ? layerById.get(selectedLayerId) || null : null;
 
@@ -303,7 +306,13 @@ export default function CounterfactualLab({
       try {
         const map = await runCounterfactual(pertCanvas, controller.signal);
         if (!alive || controller.signal.aborted || runId !== runSeqRef.current) return;
-        const pertDets = decodeDetections(map.output0, { conf, iou, classNames });
+        const pertDets = decodeDetections(map.output0, {
+          conf,
+          iou,
+          classNames,
+          end2end: !!(arch && arch.end2end),
+          anchorIndices: arch && arch.headAnchorIndexTensor ? map[arch.headAnchorIndexTensor] : null,
+        });
         const ms = performance.now() - t0;
         setPertResult({ map, dets: pertDets, ms, runId });
         setElapsedMs(ms);
@@ -319,7 +328,7 @@ export default function CounterfactualLab({
       alive = false;
       controller.abort();
     };
-  }, [activeMode, baseCanvas, pertCanvas, ops.length, runCounterfactual, conf, iou, classNames]);
+  }, [activeMode, baseCanvas, pertCanvas, ops.length, runCounterfactual, conf, iou, classNames, arch]);
 
   useEffect(() => {
     if (!onExperimentUpdate) return;
@@ -374,9 +383,12 @@ export default function CounterfactualLab({
       detection: targetDet,
       imgsz,
       output: baseMap ? baseMap.output0 : null,
+      rawOutput: baseMap ? (baseMap[headRawTensorName] || baseMap.output0) : null,
       graph,
+      headId: (arch && arch.headId) || 'm23',
+      headInputs: (arch && arch.headInputs) || undefined,
     }) : null),
-    [targetDet, imgsz, baseMap, graph],
+    [targetDet, imgsz, baseMap, graph, headRawTensorName, arch],
   );
 
   const occRunning = occStatus === 'running';
@@ -415,7 +427,9 @@ export default function CounterfactualLab({
         patchSize: occPatchSize,
         tool: occTool,
         signal: controller.signal,
-        runOutput: (canvas, sig) => runCounterfactual(canvas, sig, ['output0']),
+        outputTensorName: headRawTensorName,
+        boxFormat: (arch && arch.boxFormat) || 'xywh',
+        runOutput: (canvas, sig) => runCounterfactual(canvas, sig, [headRawTensorName]),
         onCellStart: (cell) => {
           if (!alive() || controller.signal.aborted) return;
           setOccCurrentCell({ ...cell });
@@ -450,7 +464,7 @@ export default function CounterfactualLab({
     }
   }, [
     baseCanvas, targetDet, occRunning, occGridSize, occPatchSize, occTool,
-    imgsz, runCounterfactual,
+    imgsz, runCounterfactual, headRawTensorName, arch,
   ]);
 
   const changeOccGrid = useCallback((size) => {
@@ -576,9 +590,9 @@ export default function CounterfactualLab({
     setFeatureHover({ x, y, diff: featureData.diffRes.diff[y * W + x] });
   };
 
-  /* ---------- 全网 23 层扰动传播 ---------- */
+  /* ---------- 全网空间层扰动传播 ---------- */
   const profileLayers = useMemo(
-    () => layers.filter((layer) => /^m(?:[0-9]|1[0-9]|2[0-2])$/.test(layer.id)),
+    () => layers.filter((layer) => layer.module != null && layer.group !== 'head'),
     [layers],
   );
 
@@ -615,6 +629,14 @@ export default function CounterfactualLab({
     () => profile.filter((row) => row.relL2 > 1e-9).length,
     [profile],
   );
+  const backboneProfile = profileLayers.filter((layer) => layer.group === 'backbone');
+  const neckProfile = profileLayers.filter((layer) => layer.group === 'neck');
+  const backboneRange = backboneProfile.length
+    ? backboneProfile[0].id + '–' + backboneProfile[backboneProfile.length - 1].id
+    : '—';
+  const neckRange = neckProfile.length
+    ? neckProfile[0].id + '–' + neckProfile[neckProfile.length - 1].id
+    : '—';
 
   function selectProfileLayer(id) {
     setSelectedLayerId(id);
@@ -854,7 +876,7 @@ export default function CounterfactualLab({
               </section>
 
               <section className="cf-card">
-                <div className="cf-card-title">遮挡扫描 <span>仅取 output0</span></div>
+                <div className="cf-card-title">遮挡扫描 <span>仅取 {headRawTensorName}</span></div>
                 {occRunning ? (
                   <button type="button" className="cf-btn occ-run-btn is-danger" data-cf-occ-stop onClick={stopOcclusionScan}>停止扫描</button>
                 ) : (
@@ -867,7 +889,7 @@ export default function CounterfactualLab({
                     <span>耗时 {Math.round(occElapsedMs)} ms</span>
                   </div>
                 </div>
-                <p className="cf-hint">逐格真实前向且只取 output0；可随时停止，已完成格点会保留。</p>
+                <p className="cf-hint">逐格真实前向且只取 {headRawTensorName}；可随时停止，已完成格点会保留。</p>
               </section>
 
               <section className="cf-card">
@@ -1086,10 +1108,10 @@ export default function CounterfactualLab({
           </section>
 
           <section className="cf-card">
-            <div className="cf-card-title">全网 23 层扰动传播 <span>相对 L2</span></div>
+            <div className="cf-card-title">全网 {profileLayers.length} 层扰动传播 <span>相对 L2</span></div>
             <div className="cf-profile-legend">
-              <span><i style={{ background: GROUP_COLOR.backbone }} />Backbone m0–m10</span>
-              <span><i style={{ background: GROUP_COLOR.neck }} />Neck m11–m22</span>
+              <span><i style={{ background: GROUP_COLOR.backbone }} />Backbone {backboneRange}</span>
+              <span><i style={{ background: GROUP_COLOR.neck }} />Neck {neckRange}</span>
             </div>
             <div className="cf-profile" data-cf-profile data-cf-profile-nonzero={profileNonzero}>
               {profile.map((row) => {
@@ -1150,7 +1172,7 @@ export default function CounterfactualLab({
                 最敏感格点 ({occTop1.r}, {occTop1.c}) 的遮挡矩形{occTop1.intersectsTarget ? '与目标框相交' : '位于目标框外'}；Δconf = 基线分数 − 遮后分数。
               </p>
             ) : (
-              <p className="cf-hint">选择目标与网格后开始扫描，每格数值均来自真实 output0 前向。</p>
+              <p className="cf-hint">选择目标与网格后开始扫描，每格数值均来自真实 {headRawTensorName} 前向。</p>
             )}
           </section>
 
@@ -1195,7 +1217,7 @@ export default function CounterfactualLab({
                         className="occ-top-send"
                         data-cf-occ-to-paint
                         onClick={() => sendOcclusionCellToPaint(cell)}
-                      >带入沙盒看 23 层扰动</button>
+                      >带入沙盒看 {profileLayers.length} 层扰动</button>
                     </div>
                   );
                 })}

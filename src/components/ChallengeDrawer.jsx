@@ -8,6 +8,7 @@ function starText(count) {
 
 export default function ChallengeDrawer({
   open = false,
+  state = {},
   progress,
   checks = {},
   toast = null,
@@ -67,6 +68,8 @@ export default function ChallengeDrawer({
                 || '尚未产生真实测量读数';
               const fresh = justPassedId === challenge.id;
               const goEnabled = canGo[challenge.id] !== false;
+              const goalText = typeof challenge.goal === 'function' ? challenge.goal(state) : challenge.goal;
+              const hintText = typeof challenge.hint === 'function' ? challenge.hint(state) : challenge.hint;
               return (
                 <article
                   key={challenge.id}
@@ -87,8 +90,8 @@ export default function ChallengeDrawer({
                     </span>
                   </div>
 
-                  <p className="challenge-goal">{challenge.goal}</p>
-                  <p className="challenge-hint"><b>思路</b>{challenge.hint}</p>
+                  <p className="challenge-goal">{goalText}</p>
+                  <p className="challenge-hint"><b>思路</b>{hintText}</p>
 
                   <div className="challenge-result-row">
                     <span className="challenge-metric" data-challenge-metric>{metricText}</span>

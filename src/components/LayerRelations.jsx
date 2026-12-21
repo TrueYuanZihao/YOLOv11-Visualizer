@@ -29,16 +29,26 @@ const OUT_COLOR = '#c78bff';
 
 export default function LayerRelations(props) {
   const {
-    graph, layers, imgsz, inputCanvas, version, byId, tensorOf,
+    graph, arch = null, layers, imgsz, inputCanvas, version, byId, tensorOf,
     seed, onClose, onGoToLayer, onOpenHead, onVerifyConcat,
   } = props;
 
   const skips = useMemo(() => (graph ? skipEdges(graph) : []), [graph]);
+  const defaultPair = useMemo(() => {
+    if (graph) {
+      for (const layer of layers) {
+        if (!layer || layer.block !== 'Upsample') continue;
+        const src = edgesInto(graph, layer.id).find((e) => e.kind === 'main');
+        if (src) return { a: src.from, b: layer.id };
+      }
+    }
+    return { a: 'm10', b: 'm11' };
+  }, [graph, layers]);
   const [mode, setMode] = useState(seed && seed.mode === 'skip' ? 'skip' : 'ab');
   const [skipKey, setSkipKey] = useState(
     (seed && seed.edge) || (skips[0] ? skips[0].from + '->' + skips[0].to : null),
   );
-  const [pair, setPair] = useState((seed && seed.pair) || { a: 'm10', b: 'm11' });
+  const [pair, setPair] = useState((seed && seed.pair) || defaultPair);
   const [segFrom, setSegFrom] = useState(null);
   const [targetScope, setTargetScope] = useState('seg');
   const [source, setSource] = useState('mean');
@@ -103,10 +113,17 @@ export default function LayerRelations(props) {
       const skip = ins.find((e) => e.kind === 'skip');
       if (skip) push(skip.from, l.id, '跳连汇入 Concat');
     }
-    push('m2', 'm22', '浅层 vs 深层');
-    push('m4', 'm16', '骨干 vs 颈部输出');
+    const featureBlocks = new Set(['C2f', 'C3k2', 'A2C2f']);
+    const shallow = layers.find((l) => l && l.group === 'backbone' && featureBlocks.has(l.block));
+    const p3Backbone = layers.find((l) => l
+      && l.group === 'backbone' && featureBlocks.has(l.block) && Number(l.stride) === 8);
+    const headInputs = arch && Array.isArray(arch.headInputs) ? arch.headInputs : [];
+    const p3Head = headInputs[0] ? headInputs[0].id : 'm16';
+    const p5Head = headInputs.length ? headInputs[headInputs.length - 1].id : 'm22';
+    if (shallow) push(shallow.id, p5Head, '浅层 vs 深层');
+    if (p3Backbone) push(p3Backbone.id, p3Head, '骨干 vs 颈部输出');
     return out;
-  }, [graph, layers, options]);
+  }, [graph, layers, options, arch]);
 
   /* ---------- 跳连模式的数据 ---------- */
   const edge = useMemo(
@@ -190,8 +207,10 @@ export default function LayerRelations(props) {
     const asItem = (m, key, color, extra) => ({
       key, label: m.id, sub: m.text, color, tag: m.block,
       tensor: m.tensor, shape: m.shape, source: effSource(m.shape), channel,
-      empty: m.shape ? null : (m.id === 'm23' || (m.layer && m.layer.tensor === 'output0')
-        ? '检测头输出是 [1, 84, 2100] 的向量集，没有图像网格'
+      empty: m.shape ? null : ((m.layer && (m.layer.group === 'head' || m.layer.tensor === 'output0'))
+        ? (arch && arch.end2end
+          ? '检测头输出是 [1, 300, 6] 的端到端结果，没有图像网格'
+          : '检测头输出是 [1, 84, 2100] 的向量集，没有图像网格')
         : '这一层在本次推理里没有拿到 4D 激活张量'),
       ...extra,
     });
@@ -221,7 +240,7 @@ export default function LayerRelations(props) {
       b.tag = '只取来自 ' + pair.a + ' 的通道 ' + pairSeg.start + '–' + (pairSeg.end - 1);
     }
     return [a, b];
-  }, [mode, edge, aMeta, bMeta, source, channel, targetScope, seg, restRange, abClip, pairSeg, pair]);
+  }, [mode, edge, aMeta, bMeta, source, channel, targetScope, seg, restRange, abClip, pairSeg, pair, arch]);
 
   const stats = useMemo(() => [aMeta, bMeta].map((m) => (m.tensor ? layerStats(m.tensor.data) : null)),
     [aMeta, bMeta]);

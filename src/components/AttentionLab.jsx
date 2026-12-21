@@ -20,7 +20,9 @@ const HEADS = [
   { id: 1, label: 'Head 1' },
 ];
 
-const TRUTH_NOTE = 'C2PSA 仅作用于 m10 中经 Split 拆分出的一半通道（128 / 256），运行在 P5 的 10×10（stride=32）粗空间网格上，且输出端包含位置编码（PE）与残差/FFN 支路，因此注意力权重反映该自注意力块的加权路由，不等同于整网端到端归因。';
+function truthNoteFor(layerId) {
+  return 'C2PSA 仅作用于 ' + layerId + ' 中经 Split 拆分出的一半通道（128 / 256），运行在 P5 的 10×10（stride=32）粗空间网格上，且输出端包含位置编码（PE）与残差/FFN 支路，因此注意力权重反映该自注意力块的加权路由，不等同于整网端到端归因。';
+}
 
 function clamp(value, lo, hi) {
   return value < lo ? lo : value > hi ? hi : value;
@@ -55,6 +57,7 @@ function buildLegendGradient() {
 }
 
 export default function AttentionLab({
+  arch = null,
   attentionTensor = null,
   attentionName = '',
   baseCanvas = null,
@@ -64,6 +67,9 @@ export default function AttentionLab({
   onInspectHead,
   onClose,
 }) {
+  const layerId = (arch && arch.attentionLayerId) || 'm10';
+  const modelName = (arch && arch.name) || 'YOLO';
+  const truthNote = truthNoteFor(layerId);
   const parsed = useMemo(() => {
     if (!attentionTensor) return null;
     try { return parseAttentionTensor(attentionTensor); } catch (err) { return null; }
@@ -204,7 +210,7 @@ export default function AttentionLab({
             <button type="button" className="attn-close" onClick={onClose} title="关闭（Esc）">关闭 Esc</button>
           </div>
         </header>
-        <div className="attn-error">当前前向结果中没有找到 m10 的 C2PSA 注意力 Softmax 张量。</div>
+        <div className="attn-error">当前前向结果中没有找到 {layerId} 的 C2PSA 注意力 Softmax 张量。</div>
       </div>
     );
   }
@@ -261,7 +267,7 @@ export default function AttentionLab({
         <div className="attn-title">
           <h2>C2PSA 注意力剖析</h2>
           <span className="attn-scene" title={sceneName}>{sceneName || '当前场景'}</span>
-          <span className="attn-chip">m10 · 位置敏感自注意力</span>
+          <span className="attn-chip">{modelName} · {layerId} · 位置敏感自注意力</span>
           {attentionName ? <span className="attn-chip attn-chip-mono" title={attentionName}>{attentionName}</span> : null}
         </div>
         <div className="attn-head-right">
@@ -510,7 +516,7 @@ export default function AttentionLab({
 
           <section className="attn-truth-card">
             <div className="attn-card-title">真实性边界声明</div>
-            <p data-attn-truth>{TRUTH_NOTE}</p>
+            <p data-attn-truth>{truthNote}</p>
           </section>
         </aside>
       </div>

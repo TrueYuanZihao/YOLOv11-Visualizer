@@ -1,4 +1,4 @@
-/* Step 7 探究实验探针：在真实 Edge（1280×800）中跑通 4 个实验的自动判题、
+/* Step 12 探究实验探针：在真实 Edge（1280×800）中跑通 5 个实验的自动判题、
    掩码去重、本地持久化与重置，同时检查顶栏零溢出。
    用法：先运行 npm run dev，再执行 node tools/probe-challenges.mjs [url] */
 import puppeteer from 'puppeteer-core';
@@ -75,6 +75,7 @@ const readMain = () => page.evaluate(() => {
   });
   return {
     activeSample: app ? app.getAttribute('data-active-sample') : null,
+    activeModelId: document.querySelector('[data-model-picker]')?.getAttribute('data-active-model') || null,
     phase: statusPill ? statusPill.getAttribute('data-status-phase') : null,
     tensors: statusPill ? Number(statusPill.getAttribute('data-tensor-count') || 0) : 0,
     detCount: document.querySelectorAll('.det-row').length,
@@ -149,7 +150,7 @@ async function openDrawer() {
   }
   return waitFor(async () => {
     const next = await readDrawer();
-    return next && next.open && next.cards.length === 4 ? next : false;
+    return next && next.open && next.cards.length === 5 ? next : false;
   }, 'challenge drawer open', 5000);
 }
 
@@ -234,7 +235,7 @@ try {
   const drawerAfter1 = await waitFor(async () => {
     const drawer = await readDrawer();
     const card = cardOf(drawer, 'scale-p3');
-    return card && card.passed && drawer.progress.includes('1 / 4')
+    return card && card.passed && drawer.progress.includes('1 / 5')
       ? drawer : false;
   }, 'scale-p3 auto pass', 10000);
   const card1 = cardOf(drawerAfter1, 'scale-p3');
@@ -253,7 +254,7 @@ try {
   const after2 = await waitFor(async () => {
     const drawer = await readDrawer();
     const card = cardOf(drawer, 'concat-zero');
-    if (!card || !card.passed || !drawer.progress.includes('2 / 4')) return false;
+    if (!card || !card.passed || !drawer.progress.includes('2 / 5')) return false;
     const verifyText = await page.evaluate(() => (
       [...document.querySelectorAll('.lr-detail .kv > div')]
         .map((node) => node.textContent.replace(/\s+/g, ' ').trim())
@@ -295,7 +296,7 @@ try {
   const drawerAfter3 = await waitFor(async () => {
     const drawer = await readDrawer();
     const card = cardOf(drawer, 'c2psa-heads');
-    return card && card.passed && drawer.progress.includes('3 / 4')
+    return card && card.passed && drawer.progress.includes('3 / 5')
       ? drawer : false;
   }, 'c2psa-heads auto pass', 10000);
   const card3 = cardOf(drawerAfter3, 'c2psa-heads');
@@ -354,12 +355,72 @@ try {
   const drawerAfter4 = await waitFor(async () => {
     const drawer = await readDrawer();
     const card = cardOf(drawer, 'minimal-occlusion');
-    return card && card.passed && drawer.progress.includes('4 / 4')
+    return card && card.passed && drawer.progress.includes('4 / 5')
       ? drawer : false;
   }, 'minimal-occlusion auto pass', 10000);
   const card4 = cardOf(drawerAfter4, 'minimal-occlusion');
   await page.keyboard.press('Escape');
   await waitFor(() => page.evaluate(() => !document.querySelector('[data-cf-root]')), 'close CounterfactualLab', 5000);
+
+  /* ---------- 实验 5：端到端 NMS-Free 观察（YOLO26n 检测头解剖） ---------- */
+  await openDrawer();
+  await page.click('[data-challenge-go="nms-free-compare"]');
+  await waitFor(async () => {
+    const state = await readMain();
+    return state.activeModelId === 'yolo26n'
+      && state.activeSample === 'street'
+      && state.phase === 'done'
+      && state.tensors > 0
+      && state.overlays.head
+      && !state.errorText
+      ? state
+      : false;
+  }, 'yolo26n head anatomy ready', 180000);
+  await page.evaluate(() => {
+    const steps = document.querySelectorAll('.dh-step');
+    if (steps[3]) steps[3].click();
+  });
+  const e2e = await waitFor(() => page.evaluate(() => {
+    const root = document.querySelector('.dh');
+    if (!root || root.getAttribute('data-head-end2end') !== 'true'
+      || root.getAttribute('data-head-stage') !== 'nms') return null;
+    const card = document.querySelector('[data-head-end2end-card]');
+    if (!card) return null;
+    return {
+      text: card.textContent.replace(/\s+/g, ' ').trim(),
+      model: root.getAttribute('data-head-model') || '',
+      candCount: Number(root.getAttribute('data-head-cand-count') || 0),
+      detCount: Number(root.getAttribute('data-head-det-count') || 0),
+      hasNmsCtl: !!document.querySelector('.dh-nmsctl'),
+      hasIouSlider: [...document.querySelectorAll('.dh-side .ctl-label')]
+        .some((el) => el.textContent.includes('NMS IoU')),
+    };
+  }), 'yolo26n end2end nms-free stage', 30000);
+  const drawerAfter5 = await waitFor(async () => {
+    const drawer = await readDrawer();
+    const card = cardOf(drawer, 'nms-free-compare');
+    return card && card.passed && drawer.progress.includes('5 / 5') ? drawer : false;
+  }, 'nms-free-compare auto pass', 10000);
+  const card5 = cardOf(drawerAfter5, 'nms-free-compare');
+  await page.keyboard.press('Escape');
+  await waitFor(() => page.evaluate(() => !document.querySelector('.dh')), 'close HeadAnatomy after e2e', 5000);
+
+  /* 手动切回 YOLO11n，确认切模型后默认基准恢复 */
+  await page.click('[data-model-trigger]');
+  await waitFor(() => page.evaluate(() => !!document.querySelector('.model-menu [data-model-id="yolo11n"]')),
+    'model menu open for switch back', 5000);
+  await page.click('.model-menu [data-model-id="yolo11n"]');
+  const switchedBack = await waitFor(async () => {
+    const state = await readMain();
+    return state.activeModelId === 'yolo11n'
+      && state.activeSample === 'street'
+      && state.phase === 'done'
+      && state.tensors === 26
+      && state.detCount === 2
+      && !state.errorText
+      ? state
+      : false;
+  }, 'switch back to yolo11n', 180000);
 
   /* ---------- 刷新恢复持久化 ---------- */
   const storedBeforeReload = await page.evaluate(() => {
@@ -384,7 +445,7 @@ try {
   await page.click('[data-challenge-reset]');
   const drawerReset = await waitFor(async () => {
     const drawer = await readDrawer();
-    return drawer && drawer.progress === '已完成 0 / 4'
+    return drawer && drawer.progress === '已完成 0 / 5'
       && drawer.cards.every((card) => !card.passed)
       ? drawer
       : false;
@@ -401,10 +462,10 @@ try {
     initialLayout1280: initial.topbar.scrollWidth <= initial.topbar.clientWidth
       && initial.topbar.height <= 64
       && initial.topbar.singleRow,
-    initialCapsule0Of4: !drawerCollapsedInitial.open && drawerCollapsedInitial.capsule.includes('0/4'),
-    drawerOpensWithFourCards: drawerInitial.open
-      && drawerInitial.progress === '已完成 0 / 4'
-      && drawerInitial.cards.length === 4
+    initialCapsule0Of5: !drawerCollapsedInitial.open && drawerCollapsedInitial.capsule.includes('0/5'),
+    drawerOpensWithFiveCards: drawerInitial.open
+      && drawerInitial.progress === '已完成 0 / 5'
+      && drawerInitial.cards.length === 5
       && drawerInitial.cards.every((card) => card.go && card.goDisabled === false),
     drawerNonBlocking: drawerInitial.zIndex === '150'
       && drawerInitial.pointerEvents === 'none'
@@ -416,16 +477,16 @@ try {
       && card1.metric.includes('P3')
       && card1.metric.includes('m16')
       && card1.metric.includes(p3Trace.className)
-      && drawerAfter1.progress === '已完成 1 / 4',
+      && drawerAfter1.progress === '已完成 1 / 5',
     experiment2AutoPass: !!card2 && card2.passed
       && card2.metric.includes('maxDiff 0.000000')
       && after2.stage.verifyText.includes('0.000000')
-      && after2.drawer.progress === '已完成 2 / 4',
+      && after2.drawer.progress === '已完成 2 / 5',
     experiment3AutoPass: !!card3 && card3.passed
       && card3.metric.includes('Head 0 + Head 1')
       && head0.headL1 > 0.1
       && head1.headL1 > 0.1
-      && drawerAfter3.progress === '已完成 3 / 4',
+      && drawerAfter3.progress === '已完成 3 / 5',
     maskCoverageEmptyZero: coveragePure.empty.coveredPixels === 0
       && coveragePure.empty.ratio === 0
       && coveragePure.empty.totalPixels === 102400,
@@ -442,18 +503,31 @@ try {
       && fullResult.label === (fullResult.coverage * 100).toFixed(1) + '%',
     experiment4AutoPass: !!card4 && card4.passed
       && card4.stars >= 1 && card4.stars <= 3
-      && drawerAfter4.progress === '已完成 4 / 4'
+      && drawerAfter4.progress === '已完成 4 / 5'
       && drawerAfter4.toast.includes('最小破坏反事实挑战'),
+    experiment5AutoPass: !!card5 && card5.passed
+      && e2e.model === 'yolo26n'
+      && e2e.text.includes('跳过 NMS')
+      && e2e.text.includes('压掉 0 个重复框')
+      && e2e.candCount > 0 && e2e.detCount > 0
+      && e2e.hasNmsCtl === false && e2e.hasIouSlider === false
+      && card5.metric.includes('YOLO26n')
+      && card5.metric.includes('直出')
+      && card5.metric.includes('NMS 压掉 0')
+      && drawerAfter5.progress === '已完成 5 / 5',
+    switchBackToYolo11n: switchedBack.activeModelId === 'yolo11n'
+      && switchedBack.tensors === 26 && switchedBack.detCount === 2,
     persistenceReload: storedBeforeReload
-      && Object.keys(storedBeforeReload.completed || {}).length === 4
-      && drawerReloadCollapsed.capsule.includes('4/4')
-      && drawerReload.progress === '已完成 4 / 4'
+      && Object.keys(storedBeforeReload.completed || {}).length === 5
+      && drawerReloadCollapsed.capsule.includes('5/5')
+      && drawerReload.progress === '已完成 5 / 5'
+      && drawerReload.cards.length === 5
       && drawerReload.cards.every((card) => card.passed)
       && cardOf(drawerReload, 'minimal-occlusion').stars === storedStars,
-    resetClearsProgress: drawerReset.progress === '已完成 0 / 4'
-      && drawerReset.count === '0/4'
+    resetClearsProgress: drawerReset.progress === '已完成 0 / 5'
+      && drawerReset.count === '0/5'
       && drawerReset.cards.every((card) => !card.passed)
-      && drawerStable.progress === '已完成 0 / 4'
+      && drawerStable.progress === '已完成 0 / 5'
       && (storageAfterReset == null || storageAfterReset === ''),
     resetStaysZero: drawerStable.cards.every((card) => !card.passed),
   };
@@ -489,6 +563,16 @@ try {
         full: fullResult,
         card: card4,
         toast: drawerAfter4.toast,
+      },
+      experiment5: {
+        e2e,
+        card: card5,
+        progress: drawerAfter5.progress,
+      },
+      switchBack: {
+        activeModelId: switchedBack.activeModelId,
+        tensors: switchedBack.tensors,
+        detCount: switchedBack.detCount,
       },
       persistence: {
         stored: storedBeforeReload,

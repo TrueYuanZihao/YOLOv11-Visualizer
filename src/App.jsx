@@ -115,6 +115,7 @@ export default function App() {
   const [modelLoading, setModelLoading] = useState(true);
   const [structureOpen, setStructureOpen] = useState(false);
   const [headOpen, setHeadOpen] = useState(false);
+  const [headInspect, setHeadInspect] = useState(null);
   const [relOpen, setRelOpen] = useState(false);
   const [relSeed, setRelSeed] = useState(null);
   const [guideOpen, setGuideOpen] = useState(false);
@@ -158,6 +159,8 @@ export default function App() {
   const abortRef = useRef(null);
   const imageReqRef = useRef(0);
   const fileRef = useRef(null);
+  const switchModelRef = useRef(null);
+  const pendingAttentionOpenRef = useRef(false);
   const challengeToastTimerRef = useRef(null);
   const justPassedTimerRef = useRef(null);
 
@@ -363,6 +366,14 @@ export default function App() {
 
   const closeAttention = useCallback(() => setAttentionOpen(false), []);
 
+  /* 从无注意力模型点击 C2PSA 实验时：等切换完成并拿到注意力张量后再打开剖析页 */
+  useEffect(() => {
+    if (!pendingAttentionOpenRef.current) return;
+    if (!attentionTensor || !result) return;
+    pendingAttentionOpenRef.current = false;
+    openAttention();
+  }, [attentionTensor, result, openAttention]);
+
   /* ---------- 新手引导 ---------- */
   const closeGuideOverlays = useCallback(() => {
     setAttentionOpen(false);
@@ -373,17 +384,20 @@ export default function App() {
     setCounterfactualSeed(null);
   }, []);
 
-  const startGuide = useCallback(() => {
+  const startGuide = useCallback(async () => {
     closeGuideOverlays();
     setChallengeOpen(false);
     setChallengeToast(null);
+    if (activeModelId && activeModelId !== 'yolo11n' && switchModelRef.current) {
+      await switchModelRef.current('yolo11n');
+    }
     setSelectedDetKey(null);
     setView('2d');
     setHeadIdx(null);
-    setSelIdRaw(arch.defaultLayerId);
+    setSelIdRaw(arch.defaultLayerId || 'm3');
     setReplay((r) => ({ ...r, playing: false }));
     setGuideOpen(true);
-  }, [closeGuideOverlays, arch.defaultLayerId]);
+  }, [closeGuideOverlays, arch.defaultLayerId, activeModelId]);
 
   const leaveGuideStep = useCallback(() => {
     closeGuideOverlays();
@@ -525,12 +539,14 @@ export default function App() {
     if (modelId === activeModelId && !modelLoading && sessionRef.current) return Promise.resolve();
 
     const seq = ++modelReqRef.current;
+    sessionRef.current = null;
     runIdRef.current += 1;
     if (abortRef.current) abortRef.current.abort();
     abortRef.current = null;
     busyRef.current = false;
 
     closeGuideOverlays();
+    setHeadInspect(null);
     setSelectedDetKey(null);
     setHeadIdx(null);
     setStackItems([]);
@@ -587,6 +603,8 @@ export default function App() {
     switchChainRef.current = pending.then(() => undefined, () => undefined);
     return pending;
   }, [catalog.models, activeModelId, modelLoading, closeGuideOverlays]);
+
+  switchModelRef.current = switchModel;
 
   /* ---------- 反事实实验台专用真实前向：不改写主工作台 result ---------- */
   const runCounterfactual = useCallback(async (canvas, signal, fetches) => {
@@ -650,15 +668,23 @@ export default function App() {
     setCounterfactualExperiment(update);
   }, []);
 
+  const handleHeadStageChange = useCallback((info) => {
+    setHeadInspect(info && info.open ? info : null);
+  }, []);
+
   const challengeState = useMemo(() => ({
     activeSampleId,
+    activeModelId,
+    arch,
     causalTrace,
     relOpen,
     concatVerify,
     attentionSeen,
     counterfactual: counterfactualExperiment,
+    headInspect,
   }), [
-    activeSampleId, causalTrace, relOpen, concatVerify, attentionSeen, counterfactualExperiment,
+    activeSampleId, activeModelId, arch, causalTrace, relOpen, concatVerify,
+    attentionSeen, counterfactualExperiment, headInspect,
   ]);
 
   const challengeChecks = useMemo(() => {
@@ -996,16 +1022,35 @@ export default function App() {
       return;
     }
     if (id === 'c2psa-heads') {
-      openAttention();
+      if (!arch.attentionTensor) {
+        pendingAttentionOpenRef.current = true;
+        if (activeModelId !== 'yolo11n' && switchModelRef.current) {
+          await switchModelRef.current('yolo11n');
+        }
+        return;
+      }
+      if (attentionTensor) {
+        openAttention();
+        return;
+      }
+      pendingAttentionOpenRef.current = true;
       return;
     }
     if (id === 'minimal-occlusion') {
       const street = getSampleById('street');
       if (street) await selectSample(street);
       openCounterfactual({ mode: 'paint' });
+      return;
+    }
+    if (id === 'nms-free-compare') {
+      if (activeModelId !== 'yolo26n' && switchModelRef.current) {
+        await switchModelRef.current('yolo26n');
+      }
+      setHeadOpen(true);
     }
   }, [
     closeGuideOverlays, selectSample, result, graph, openRelations, openAttention, openCounterfactual,
+    arch.attentionTensor, activeModelId, attentionTensor,
   ]);
 
   const handleResetChallenges = useCallback(() => {
@@ -1073,7 +1118,7 @@ export default function App() {
             aria-expanded={challengeOpen}
             disabled={!result}
             onClick={() => setChallengeOpen((value) => !value)}
-            title="4 个由真实推理自动判题的探究实验"
+            title="5 个由真实推理自动判题的探究实验"
           >
             <span>探究实验</span>
             <i className="challenge-count" data-challenge-count>
@@ -1211,6 +1256,10 @@ export default function App() {
       {headOpen && result && result.map.output0 ? (
         <HeadAnatomy
           output={result.map.output0}
+          rawOutput={rawOutput}
+          finalOutput={result.map.output0}
+          anchorIndices={anchorIndices}
+          arch={arch}
           meta={meta || {}}
           imgsz={imgsz}
           inputCanvas={pre ? pre.inputCanvas : null}
@@ -1223,6 +1272,7 @@ export default function App() {
           viz={viz}
           onClose={() => setHeadOpen(false)}
           onGoToHead={() => { setHeadOpen(false); setSelId(arch.headId); }}
+          onHeadStageChange={handleHeadStageChange}
         />
       ) : null}
 
@@ -1253,7 +1303,9 @@ export default function App() {
 
       {relOpen && result && graph ? (
         <LayerRelations
+          key={activeModelId}
           graph={graph}
+          arch={arch}
           layers={layers}
           imgsz={imgsz}
           inputCanvas={pre ? pre.inputCanvas : null}
@@ -1270,6 +1322,8 @@ export default function App() {
 
       {counterfactualOpen && result && pre ? (
         <CounterfactualLab
+          key={activeModelId}
+          arch={arch}
           layers={layers}
           meta={meta}
           imgsz={imgsz}
@@ -1290,6 +1344,8 @@ export default function App() {
 
       {attentionOpen && result && attentionTensor ? (
         <AttentionLab
+          key={activeModelId}
+          arch={arch}
           attentionTensor={attentionTensor}
           attentionName={attentionName || ''}
           baseCanvas={pre ? pre.inputCanvas : null}
@@ -1304,6 +1360,7 @@ export default function App() {
       {!guideOpen ? (
         <ChallengeDrawer
           open={challengeOpen}
+          state={challengeState}
           progress={challengeProgress}
           checks={challengeChecks}
           toast={challengeToast}
@@ -1311,8 +1368,9 @@ export default function App() {
           canGo={{
             'scale-p3': !!result,
             'concat-zero': !!result && !!graph,
-            'c2psa-heads': !!attentionTensor,
+            'c2psa-heads': !!result && !modelLoading,
             'minimal-occlusion': !!result && !!pre,
+            'nms-free-compare': !!result && !modelLoading,
           }}
           onOpen={() => setChallengeOpen(true)}
           onCollapse={() => setChallengeOpen(false)}

@@ -18,12 +18,17 @@ function finiteOr(value, fallback = 0) {
   return Number.isFinite(n) ? n : fallback;
 }
 
+function p3HeadId(state = {}) {
+  const inputs = state.arch && Array.isArray(state.arch.headInputs) ? state.arch.headInputs : null;
+  return (inputs && inputs[0] && inputs[0].id) || 'm16';
+}
+
 export const CHALLENGES = [
   {
     id: 'scale-p3',
     title: '尺度分工侦探',
     concept: 'P3 / P4 / P5 多尺度检测',
-    goal: '切换到「公交与行人」场景，找出一个由 P3（m16 小目标头）预测出的检测框，并点击它触发因果回溯。',
+    goal: (state = {}) => '切换到「公交与行人」场景，找出一个由 P3（' + p3HeadId(state) + ' 小目标头）预测出的检测框，并点击它触发因果回溯。',
     hint: '先把「教学场景」切到 bus.jpg，再逐一点击检测框看回溯面板里的尺度标签；小目标更容易落到 stride=8 的 P3 网格。',
     check(state = {}) {
       const trace = state.causalTrace;
@@ -33,14 +38,15 @@ export const CHALLENGES = [
       if (!trace || !trace.detection) {
         return failed('点击一个由 P3 预测的检测框触发因果回溯');
       }
+      const p3Id = p3HeadId(state);
       const det = trace.detection;
       const anchor = trace.sourceAnchor || {};
       const coord = (anchor.gx == null ? '—' : anchor.gx) + ',' + (anchor.gy == null ? '—' : anchor.gy);
       const real = (trace.sourceScale || '—') + ' / ' + (trace.sourceId || '—')
         + ' · ' + (det.className || '未知类别') + ' ' + pct(det.score)
         + ' · 锚点 #' + (det.anchor == null ? '—' : det.anchor) + ' (' + coord + ')';
-      if (trace.sourceScale !== 'P3') {
-        return failed(real + ' · 继续找 P3 框');
+      if (trace.sourceScale !== 'P3' || (trace.sourceId && trace.sourceId !== p3Id)) {
+        return failed(real + ' · 继续找 P3（' + p3Id + '）框');
       }
       return { passed: true, metricText: real };
     },
@@ -73,9 +79,25 @@ export const CHALLENGES = [
     id: 'c2psa-heads',
     title: '发现 C2PSA 双头分工',
     concept: 'C2PSA 自注意力与多头分工',
-    goal: '打开「C2PSA 注意」，在单点关注模式下分别查看 Head 0 与 Head 1，对比两个头的归一化熵与关注区域。',
-    hint: '保持同一个 Query，先后点击「Head 0」和「Head 1」；注意观察归一化熵、Top-5 关注目标，以及双头平均 L1 距离。',
+    goal: (state = {}) => {
+      const arch = state.arch || {};
+      if (arch.id && arch.attentionTensor === null) {
+        return '当前模型不含 C2PSA，请切换到 YOLO11n 或 YOLO26n 完成本实验。';
+      }
+      return '打开「C2PSA 注意」，在单点关注模式下分别查看 Head 0 与 Head 1，对比两个头的归一化熵与关注区域。';
+    },
+    hint: (state = {}) => {
+      const arch = state.arch || {};
+      if (arch.id && arch.attentionTensor === null) {
+        return '点击「去实验 →」会自动切回 YOLO11n 并进入注意力剖析；YOLO26n 同样支持本实验。';
+      }
+      return '保持同一个 Query，先后点击「Head 0」和「Head 1」；注意观察归一化熵、Top-5 关注目标，以及双头平均 L1 距离。';
+    },
     check(state = {}) {
+      const arch = state.arch || {};
+      if (arch.id && arch.attentionTensor === null) {
+        return failed('当前模型不含 C2PSA，请切换到 YOLO11n 或 YOLO26n 完成本实验');
+      }
       const attention = state.attentionSeen || {};
       const heads = attention.heads || {};
       const seen0 = !!(heads[0] || heads['0']);
@@ -125,6 +147,35 @@ export const CHALLENGES = [
         passed: true,
         stars,
         metricText: '遮挡面积 ' + pct(ratio) + ' · bicycle ' + outcome,
+      };
+    },
+  },
+  {
+    id: 'nms-free-compare',
+    title: '端到端 NMS-Free 观察',
+    concept: 'One-to-One 检测头与无 NMS 直出',
+    goal: '切换到 YOLO26n 模型，打开「检测头解剖」并切到第 4 步「端到端直出（NMS-Free）」，观察 One-to-One 头无需 NMS 直接输出检测框。',
+    hint: '点击「去实验 →」会自动切到 YOLO26n 并打开检测头解剖；随后点左侧第 4 步，对照高分候选数与 TopK 直出框。',
+    check(state = {}) {
+      if (state.activeModelId !== 'yolo26n') {
+        return failed('请先切换到 YOLO26n 模型');
+      }
+      const head = state.headInspect;
+      if (!head || !head.open) {
+        return failed('打开「检测头解剖」并切到第 4 步「端到端直出（NMS-Free）」');
+      }
+      if (!head.end2end) {
+        return failed('当前检测头不是端到端 NMS-Free 模式');
+      }
+      if (head.stage !== 'nms') {
+        return failed('请切换到第 4 步「端到端直出（NMS-Free）」');
+      }
+      if (!(head.detCount > 0)) {
+        return failed('等待 One-to-One 头直出检测框');
+      }
+      return {
+        passed: true,
+        metricText: 'YOLO26n · 候选 ' + head.candCount + ' → 直出 ' + head.detCount + ' 框 · NMS 压掉 0',
       };
     },
   },
