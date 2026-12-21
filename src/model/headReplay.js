@@ -5,8 +5,8 @@
    这个模块把这段链路切成若干「阶段」，并给出每个阶段该画哪些框、框处于什么状态，
    供中间视口的 HeadStage 画布使用 —— 数据全部来自同一次前向的 output0，
    与「检测头解剖」页面共用 model/detect.js 的解码实现，所以两处的框一定对得上。 */
-import { decodeCandidates, nmsTrace } from './detect.js';
-import { scaleGrids, BOX_CHANNELS } from './headAnatomy.js';
+import { decodeCandidates, decodeDetections, nmsTrace } from './detect.js';
+import { HEAD_INPUTS, scaleGrids, BOX_CHANNELS } from './headAnatomy.js';
 
 /** NMS 阶段最多切成几段：一段推进若干次抑制，太快会看不清谁压掉了谁 */
 export const NMS_CHUNKS = 8;
@@ -29,12 +29,30 @@ const pct = (s) => (s * 100).toFixed(0) + '%';
  *   trace   —— NMS 的保留与抑制日志
  *   units   —— 把「保留一个框 / 压掉一个框」摊平后的动作序列（NMS 阶段就是按它切的）
  */
-export function buildHeadReplay({ output, imgsz, conf, iou, maxDet = 100, preNmsTop = 300 }) {
+export function buildHeadReplay({
+  output,
+  rawOutput = null,
+  imgsz,
+  conf = 0.25,
+  iou = 0.45,
+  maxDet = 100,
+  preNmsTop = 300,
+  end2end = false,
+  boxFormat = 'xyxy',
+  headInputs = HEAD_INPUTS,
+  anchorIndices = null,
+  classNames = null,
+}) {
   if (!output || !output.dims || output.dims.length < 3) return null;
+  if (end2end === true) {
+    return buildEnd2EndReplay({
+      output, rawOutput, imgsz, conf, preNmsTop, boxFormat, headInputs, anchorIndices, classNames,
+    });
+  }
 
   const candRes = decodeCandidates(output, { conf, preNmsTop });
   const trace = nmsTrace(candRes.cands, { iou, maxDet });
-  const grids = scaleGrids(imgsz);
+  const grids = scaleGrids(imgsz, headInputs);
   const cands = candRes.cands;
   const log = trace.log;
 
@@ -111,6 +129,77 @@ export function buildHeadReplay({ output, imgsz, conf, iou, maxDet = 100, preNms
   return { stages, cands, trace, units };
 }
 
+function buildEnd2EndReplay({
+  output, rawOutput, imgsz, conf, preNmsTop, boxFormat, headInputs, anchorIndices, classNames,
+}) {
+  const inputs = Array.isArray(headInputs) && headInputs.length ? headInputs : HEAD_INPUTS;
+  const grids = scaleGrids(imgsz, inputs);
+  const raw = rawOutput && rawOutput.dims && rawOutput.dims.length >= 3 ? rawOutput : null;
+  const candRes = raw
+    ? decodeCandidates(raw, { conf, preNmsTop, boxFormat })
+    : { nc: 0, n: grids.reduce((sum, g) => sum + g.count, 0), cands: [] };
+  const cands = candRes.cands;
+  const finalDets = decodeDetections(output, {
+    conf, end2end: true, anchorIndices, classNames,
+  });
+  const model = raw ? raw : output;
+  const channelCount = raw ? raw.dims[1] : Math.max(1, 4 + candRes.nc);
+  const rows = output.dims[1] || finalDets.length;
+  const stages = [];
+
+  stages.push({
+    key: 'head:anchors',
+    kind: 'anchors',
+    label: '锚点网格',
+    sub: grids.map((g) => g.gw + '×' + g.gh).join(' / '),
+    readout: candRes.n + ' 个锚点 · 每格 ' + channelCount + ' 个数',
+    desc: '端到端检测头同样先在 P3 / P4 / P5 三张特征图上产生逐格预测：'
+      + grids.map((g) => g.gw + '×' + g.gh).join(' + ') + ' = ' + candRes.n + ' 个锚点，'
+      + '但 One-to-One 分支把框直接回归成 xyxy，再用 TopK 选出最终结果。',
+  });
+
+  stages.push({
+    key: 'head:cand',
+    kind: 'cand',
+    label: '置信度筛选',
+    sub: '分数 ≥ ' + conf.toFixed(2),
+    readout: cands.length + ' 个候选框',
+    desc: '先按分数阈值从原始头里留下候选，这里留下 ' + cands.length + ' 个。'
+      + '候选尚未做任何重叠抑制；接下来由 One-to-One 头按分数挑选，而不是逐类 NMS。',
+  });
+
+  stages.push({
+    key: 'head:end2end',
+    kind: 'end2end',
+    label: 'One-to-One 端到端直出（NMS-Free）',
+    sub: 'TopK · 无 NMS',
+    readout: finalDets.length + ' 个框直出',
+    desc: 'One-to-One 头对原始候选做 TopK，直接输出最多 ' + rows + ' 行 [x1, y1, x2, y2, score, classId]。'
+      + '训练阶段已让每个目标只由一个查询负责，因此不再需要逐类 NMS；'
+      + '当前阈值下留下 ' + finalDets.length + ' 个检测框。',
+  });
+
+  stages.push({
+    key: 'head:final',
+    kind: 'final',
+    label: '最终输出',
+    sub: '反算回原图',
+    readout: finalDets.length + ' 个框',
+    desc: '端到端结果直接作为最终检测输出，再按 letterbox 的缩放与偏移反算回原图 —— '
+      + '右侧「检测结果」面板里的就是它们，与画布上显示的是同一份数据。',
+  });
+
+  return {
+    stages,
+    cands,
+    trace: { keep: finalDets.map((_, i) => i), by: new Int32Array(0), log: [] },
+    units: [],
+    finalDets,
+    end2end: true,
+    source: model,
+  };
+}
+
 /** 某个阶段该画哪些框、每个框什么状态（配色含义与「检测头解剖」页完全一致） */
 export function boxesForStage(stage, model, classNames) {
   const out = [];
@@ -133,7 +222,25 @@ export function boxesForStage(stage, model, classNames) {
     return out;
   }
 
+  if (stage.kind === 'end2end') {
+    for (const d of model.finalDets || []) {
+      out.push({
+        ...d,
+        state: 'keep',
+        color: CLASS_COLOR[d.classId % CLASS_COLOR.length],
+        width: 1.7,
+        forceLabel: true,
+        label: label(d),
+      });
+    }
+    return out;
+  }
+
   if (stage.kind === 'final') {
+    if (model.finalDets) {
+      for (const d of model.finalDets) out.push({ ...d, state: 'keep', label: label(d) });
+      return out;
+    }
     for (const i of trace.keep) out.push({ ...cands[i], state: 'keep', label: label(cands[i]) });
     return out;
   }

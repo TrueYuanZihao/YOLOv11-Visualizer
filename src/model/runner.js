@@ -8,6 +8,7 @@ let inputName = null;
 let outputNames = [];
 let threadsUsed = 1;
 let loading = null;
+let disposing = null;
 let inferenceQueue = Promise.resolve();
 
 async function createSession(opts, threads) {
@@ -30,9 +31,12 @@ export function runnerInfo() {
 }
 
 export async function initRunner(opts) {
+  if (disposing) {
+    try { await disposing; } catch (err) { /* noop */ }
+  }
   if (session) return info();
   if (loading) return loading;
-  loading = (async () => {
+  const load = (async () => {
     const wanted = Math.max(1, Math.min(4, Math.floor(opts.numThreads || 1)));
     try {
       session = await createSession(opts, wanted);
@@ -46,7 +50,36 @@ export async function initRunner(opts) {
     outputNames = session.outputNames.slice();
     return info();
   })();
-  return loading;
+  loading = load;
+  try {
+    return await load;
+  } finally {
+    if (loading === load) loading = null;
+  }
+}
+
+/** 在串行队列里释放旧 ORT 会话并清空状态，避免与正在执行的 session.run 冲突。 */
+export async function disposeRunner() {
+  if (disposing) return disposing;
+  const loadAtCall = loading;
+  const task = enqueueInference(async () => {
+    if (loadAtCall) {
+      try { await loadAtCall; } catch (err) { /* 初始化失败时同样清理 */ }
+    }
+    const old = session;
+    session = null;
+    inputName = null;
+    outputNames = [];
+    threadsUsed = 1;
+    loading = null;
+    if (old && typeof old.release === 'function') {
+      try { await old.release(); } catch (err) {
+        console.warn('[runner] 释放旧 ONNX 会话失败：', err && err.message ? err.message : err);
+      }
+    }
+  });
+  disposing = task.finally(() => { disposing = null; });
+  return disposing;
 }
 
 function resolveTargetNames(fetches) {
@@ -72,20 +105,31 @@ function enqueueInference(task) {
   return pending;
 }
 
+function copyTensorData(src) {
+  if (src instanceof Float32Array) return src.slice();
+  const isBigInt64 = typeof BigInt64Array !== 'undefined' && src instanceof BigInt64Array;
+  const isBigUint64 = typeof BigUint64Array !== 'undefined' && src instanceof BigUint64Array;
+  if (isBigInt64 || isBigUint64) return Int32Array.from(src, Number);
+  return Float32Array.from(src);
+}
+
 export async function runInference(data, dims, fetches) {
-  if (!session) throw new Error('推理后端尚未初始化');
+  const activeSession = session;
+  if (!activeSession) throw new Error('推理后端尚未初始化');
+  const activeInputName = inputName;
   const targetNames = resolveTargetNames(fetches);
 
   return enqueueInference(async () => {
+    if (session !== activeSession) throw new Error('推理会话已释放或切换');
     const feeds = {};
-    feeds[inputName] = new ort.Tensor('float32', data, dims);
-    const raw = await session.run(feeds, targetNames);
+    feeds[activeInputName] = new ort.Tensor('float32', data, dims);
+    const raw = await activeSession.run(feeds, targetNames);
     const payload = {};
     for (const name of targetNames) {
       const t = raw[name];
       if (!t) throw new Error(`推理结果缺少输出张量：${name}`);
       const src = t.data;
-      const copy = src instanceof Float32Array ? src.slice() : Float32Array.from(src);
+      const copy = copyTensorData(src);
       payload[name] = { dims: Array.from(t.dims), data: copy };
     }
     return payload;

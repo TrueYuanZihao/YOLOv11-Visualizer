@@ -22,7 +22,8 @@ function shouldShowLabel(key, opts, hoveredKey) {
   if (!opts.showLabels) return false;
   if (opts.mode !== 'pyramid') return true;
   if (opts.allLabels) return true;
-  return MILESTONE_KEYS.has(key) || key === opts.selectedKey || key === hoveredKey;
+  const milestones = opts.milestoneKeys || MILESTONE_KEYS;
+  return milestones.has(key) || key === opts.selectedKey || key === hoveredKey;
 }
 
 function disposeObj(obj) {
@@ -42,14 +43,23 @@ function disposeObj(obj) {
 export default function VolStack({
   items, mode = 'pyramid', explode = 1, heightScale = 1,
   showLabels = true, selectedKey, onSelect, autoRotate = false, resetSignal = 0, skipEdges = [],
+  milestoneKeys,
 }) {
   const hostRef = useRef(null);
   const viewRef = useRef(null);
   const [hoveredKey, setHoveredKey] = useState(null);
   const [allLabels, setAllLabels] = useState(false);
   const [cameraPreset, setCameraPreset] = useState('iso');
+  const milestoneSet = useMemo(() => {
+    if (!milestoneKeys) return MILESTONE_KEYS;
+    if (milestoneKeys instanceof Set) return milestoneKeys;
+    return new Set(milestoneKeys);
+  }, [milestoneKeys]);
   const optsRef = useRef({});
-  optsRef.current = { explode, heightScale, showLabels, selectedKey, mode, skipEdges, allLabels };
+  optsRef.current = {
+    explode, heightScale, showLabels, selectedKey, mode, skipEdges, allLabels,
+    milestoneKeys: milestoneSet,
+  };
 
   const sliceKeys = useMemo(() => new Set((items || []).map((item) => item.key)), [items]);
   const skipCount = useMemo(() => {
@@ -64,10 +74,10 @@ export default function VolStack({
     const list = items || [];
     if (!showLabels || !list.length) return 0;
     if (mode !== 'pyramid' || allLabels) return list.length;
-    return list.filter((item) => MILESTONE_KEYS.has(item.key)
+    return list.filter((item) => milestoneSet.has(item.key)
       || item.key === selectedKey
       || item.key === hoveredKey).length;
-  }, [items, mode, showLabels, allLabels, selectedKey, hoveredKey]);
+  }, [items, mode, showLabels, allLabels, selectedKey, hoveredKey, milestoneSet]);
 
   useEffect(() => {
     if (hoveredKey && !sliceKeys.has(hoveredKey)) setHoveredKey(null);
@@ -585,7 +595,9 @@ export default function VolStack({
         ) : null}
       </div>
       <div className="v3d-hint">
-        拖拽旋转 · 滚轮缩放 · 右键平移 · 点击切片选中 · 发光弧线 = 真实跨层跳连
+        拖拽旋转 · 滚轮缩放 · 右键平移 · 点击切片选中 · {mode === 'pyramid'
+          ? skipCount + ' 条颈部跨层跳连'
+          : '当前模式不绘制跨层跳连'}
       </div>
       {!hasData ? <div className="v3d-empty">等待推理结果…</div> : null}
     </div>

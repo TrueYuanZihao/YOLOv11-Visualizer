@@ -71,8 +71,14 @@ export function buildOcclusionGrid(imgsz = 320, gridSize = 6, patchSize = 64) {
   return cells;
 }
 
-/** 从 output0 [1, 84, 2100] 中直接扫描：同类别且与目标框 IoU >= iouThr 的最高类别分数。 */
-export function targetScoreFromOutput(output, targetDet, iouThr = OCCLUSION_IOU_THRESHOLD) {
+/** 从检测头原始张量 [1, 84, 2100] 中直接扫描：同类别且与目标框 IoU >= iouThr 的最高类别分数。
+    boxFormat 决定前 4 个通道是 xywh（YOLOv8/11）还是 xyxy（YOLO26 headRawTensor）。 */
+export function targetScoreFromOutput(
+  output,
+  targetDet,
+  iouThr = OCCLUSION_IOU_THRESHOLD,
+  boxFormat = 'xywh',
+) {
   if (!output || !output.data || !output.dims || !targetDet) {
     return { score: 0, matched: false, bestIou: 0, scoreIou: 0 };
   }
@@ -92,18 +98,29 @@ export function targetScoreFromOutput(output, targetDet, iouThr = OCCLUSION_IOU_
   let bestScore = 0;
   let bestIou = 0;
   let scoreIou = 0;
+  const xyxy = boxFormat === 'xyxy';
 
   for (let i = 0; i < n; i++) {
-    const cx = data[i];
-    const cy = data[n + i];
-    const w = data[2 * n + i];
-    const h = data[3 * n + i];
-    const box = {
-      x1: cx - w / 2,
-      y1: cy - h / 2,
-      x2: cx + w / 2,
-      y2: cy + h / 2,
-    };
+    let box;
+    if (xyxy) {
+      box = {
+        x1: data[i],
+        y1: data[n + i],
+        x2: data[2 * n + i],
+        y2: data[3 * n + i],
+      };
+    } else {
+      const cx = data[i];
+      const cy = data[n + i];
+      const w = data[2 * n + i];
+      const h = data[3 * n + i];
+      box = {
+        x1: cx - w / 2,
+        y1: cy - h / 2,
+        x2: cx + w / 2,
+        y2: cy + h / 2,
+      };
+    }
     const iou = boxIoU(box, targetDet);
     if (iou < iouThr) continue;
     const score = data[classOffset + i];
@@ -138,6 +155,8 @@ export async function runOcclusionScan({
   signal,
   onProgress,
   onCellStart,
+  outputTensorName = 'output0',
+  boxFormat = 'xywh',
 }) {
   if (!baseCanvas) throw new Error('缺少基线输入画布');
   if (!targetDet) throw new Error('缺少遮挡观察目标');
@@ -169,8 +188,8 @@ export async function runOcclusionScan({
     if (onCellStart) onCellStart(cell);
     const outputMap = await runOutput(workCanvas, signal);
     throwIfAborted(signal);
-    const output = outputMap && outputMap.output0 ? outputMap.output0 : outputMap;
-    const scored = targetScoreFromOutput(output, targetDet, OCCLUSION_IOU_THRESHOLD);
+    const output = pickOutput(outputMap, outputTensorName);
+    const scored = targetScoreFromOutput(output, targetDet, OCCLUSION_IOU_THRESHOLD, boxFormat);
     const pertScore = scored.score;
     const delta = baseScore - pertScore;
     const cellResult = {
@@ -209,12 +228,22 @@ export async function runOcclusionScan({
     gridSize,
     patchSize,
     tool,
+    outputTensorName,
+    boxFormat,
     baseScore,
     maxPos: results.length ? maxPos : 0,
     minNeg: results.length ? minNeg : 0,
     elapsedMs: performance.now() - started,
     targetDet,
   };
+}
+
+function pickOutput(outputMap, tensorName) {
+  if (!outputMap) return null;
+  if (outputMap.data && outputMap.dims) return outputMap;
+  if (tensorName && outputMap[tensorName]) return outputMap[tensorName];
+  if (outputMap.output0) return outputMap.output0;
+  return null;
 }
 
 /** 汇总 Top-3 最敏感格点、最负贡献格点与 Top-1 是否与目标框相交。 */

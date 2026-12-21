@@ -141,6 +141,8 @@ export const BLOCK_COLOR = {
   Preprocess: '#8296b3',
   Conv: '#5aa2f0',
   C3k2: '#f0b45f',
+  C2f: '#58d5c9',
+  A2C2f: '#7bd88f',
   SPPF: '#b98cf5',
   C2PSA: '#8f7bf0',
   Upsample: '#f0799a',
@@ -160,35 +162,125 @@ export const ARCH_LANES = [
   { key: 'head', label: '检测头 Head', sub: 'P3 / P4 / P5 三尺度' },
 ];
 
-/* cells = 该尺度带最多容纳几个节点；strong = 该尺度会送进检测头 */
-const ARCH_BANDS = [
-  { key: 'in', label: '输入', tag: '原图', stride: 0, cells: 2 },
-  { key: 'p1', label: 'P1', tag: 'stride 2', stride: 2, cells: 1 },
-  { key: 'p2', label: 'P2', tag: 'stride 4', stride: 4, cells: 2 },
-  { key: 'p3', label: 'P3', tag: 'stride 8', stride: 8, cells: 3, strong: true },
-  { key: 'p4', label: 'P4', tag: 'stride 16', stride: 16, cells: 3, strong: true },
-  { key: 'p5', label: 'P5', tag: 'stride 32', stride: 32, cells: 4, strong: true },
+/* 尺度带模板；每个带实际占几格由 inferArchSlots 的真实节点数动态决定。 */
+export const ARCH_BANDS = [
+  { key: 'in', label: '输入', tag: '原图', stride: 0 },
+  { key: 'p1', label: 'P1', tag: 'stride 2', stride: 2 },
+  { key: 'p2', label: 'P2', tag: 'stride 4', stride: 4 },
+  { key: 'p3', label: 'P3', tag: 'stride 8', stride: 8, strong: true },
+  { key: 'p4', label: 'P4', tag: 'stride 16', stride: 16, strong: true },
+  { key: 'p5', label: 'P5', tag: 'stride 32', stride: 32, strong: true },
 ];
 
-/* 每条流水线里节点的归属：[节点 id, 尺度带]，顺序 = 真实的计算顺序 */
-const ARCH_SLOTS = {
-  backbone: [
-    ['input', 'in'], ['pre', 'in'],
-    ['m0', 'p1'],
-    ['m1', 'p2'], ['m2', 'p2'],
-    ['m3', 'p3'], ['m4', 'p3'],
-    ['m5', 'p4'], ['m6', 'p4'],
-    ['m7', 'p5'], ['m8', 'p5'], ['m9', 'p5'], ['m10', 'p5'],
-  ],
-  fpn: [
-    ['m11', 'p4'], ['m12', 'p4'], ['m13', 'p4'],
-    ['m14', 'p3'], ['m15', 'p3'], ['m16', 'p3'],
-  ],
-  pan: [
-    ['m17', 'p4'], ['m18', 'p4'], ['m19', 'p4'],
-    ['m20', 'p5'], ['m21', 'p5'], ['m22', 'p5'],
-  ],
-};
+function bandForNode(node) {
+  if (!node) return 'in';
+  if (node.group === 'input' || node.id === 'input' || node.id === 'pre') return 'in';
+  const stride = Number(node.stride) || 0;
+  if (stride <= 2) return 'p1';
+  if (stride <= 4) return 'p2';
+  if (stride <= 8) return 'p3';
+  if (stride <= 16) return 'p4';
+  return 'p5';
+}
+
+function topoOrder(graph) {
+  const nodes = (graph && Array.isArray(graph.nodes)) ? graph.nodes : [];
+  const edges = (graph && Array.isArray(graph.edges)) ? graph.edges : [];
+  const indexOf = new Map(nodes.map((n, i) => [n.id, i]));
+  const ids = new Set(nodes.map((n) => n.id));
+  const incoming = new Map(nodes.map((n) => [n.id, 0]));
+  const outgoing = new Map(nodes.map((n) => [n.id, []]));
+  const seen = new Set();
+
+  for (const e of edges) {
+    if (!e || !ids.has(e.from) || !ids.has(e.to) || e.from === e.to) continue;
+    const key = e.from + '->' + e.to;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    outgoing.get(e.from).push(e.to);
+    incoming.set(e.to, incoming.get(e.to) + 1);
+  }
+
+  const byIndex = (a, b) => (indexOf.get(a) || 0) - (indexOf.get(b) || 0);
+  const ready = nodes.filter((n) => incoming.get(n.id) === 0).map((n) => n.id).sort(byIndex);
+  const order = [];
+  while (ready.length) {
+    const id = ready.shift();
+    order.push(id);
+    for (const to of outgoing.get(id) || []) {
+      const left = incoming.get(to) - 1;
+      incoming.set(to, left);
+      if (left === 0) {
+        ready.push(to);
+        ready.sort(byIndex);
+      }
+    }
+  }
+  for (const n of nodes) if (!order.includes(n.id)) order.push(n.id);
+  return { order, indexOf };
+}
+
+/**
+ * 自动把任意 YOLO 计算图拆成 U 形架构的四列：
+ *   backbone 按拓扑序落到尺度带；neck 在最小 stride（P3）输出块之前归 FPN（自下而上），
+ *   之后的下采样回流归 PAN（自上而下）；head / output 单独成列。
+ */
+export function inferArchSlots(graph) {
+  const nodes = (graph && Array.isArray(graph.nodes)) ? graph.nodes : [];
+  const byId = new Map(nodes.map((n) => [n.id, n]));
+  const { order } = topoOrder(graph);
+  const backbone = [];
+  const neckNodes = [];
+  const head = [];
+  const output = [];
+
+  for (const id of order) {
+    const n = byId.get(id);
+    if (!n) continue;
+    if (n.group === 'input' || n.group === 'backbone') {
+      backbone.push([id, bandForNode(n)]);
+    } else if (n.group === 'neck') {
+      neckNodes.push(n);
+    } else if (n.group === 'head') {
+      head.push(id);
+    } else if (n.group === 'output' || n.id === 'output' || n.block === 'Output') {
+      output.push(id);
+    }
+  }
+
+  let minStride = Infinity;
+  for (const n of neckNodes) {
+    const stride = Number(n.stride);
+    if (Number.isFinite(stride) && stride > 0 && stride < minStride) minStride = stride;
+  }
+  let splitIndex = -1;
+  if (Number.isFinite(minStride)) {
+    neckNodes.forEach((n, i) => {
+      if (Number(n.stride) === minStride) splitIndex = i;
+    });
+  } else {
+    splitIndex = neckNodes.length - 1;
+  }
+
+  const fpn = [];
+  const pan = [];
+  neckNodes.forEach((n, i) => {
+    const slot = [n.id, bandForNode(n)];
+    if (i <= splitIndex) fpn.push(slot);
+    else pan.push(slot);
+  });
+
+  return {
+    backbone,
+    fpn,
+    pan,
+    head,
+    output,
+    order,
+    minStride: Number.isFinite(minStride) ? minStride : null,
+    splitIndex,
+  };
+}
 
 /** 由 graph.json 算出架构图坐标：{ nodes, edges, lanes, bands, width, height } */
 export function buildArchLayout(graph) {
@@ -200,14 +292,37 @@ export function buildArchLayout(graph) {
   const laneW = NODE_W_ARCH + 20;
   const laneGap = 58;
   const rightPad = 26;
+  const slots = inferArchSlots(graph);
+
+  /* 每个尺度带需要容纳该带里最拥挤的一条流水线，而不是把所有列相加。 */
+  const laneBandCount = new Map();
+  const countSlots = (laneKey, list) => {
+    for (const [, bandKey] of list) {
+      const key = laneKey + '|' + bandKey;
+      laneBandCount.set(key, (laneBandCount.get(key) || 0) + 1);
+    }
+  };
+  countSlots('backbone', slots.backbone);
+  countSlots('fpn', slots.fpn);
+  countSlots('pan', slots.pan);
+  const bandCells = new Map(ARCH_BANDS.map((b) => {
+    const cells = Math.max(
+      1,
+      laneBandCount.get('backbone|' + b.key) || 0,
+      laneBandCount.get('fpn|' + b.key) || 0,
+      laneBandCount.get('pan|' + b.key) || 0,
+    );
+    return [b.key, cells];
+  }));
 
   /* 尺度带：高度 = 格数 × SLOT */
   const bands = [];
   let y = padTop;
   for (const b of ARCH_BANDS) {
-    const h = b.cells * SLOT;
+    const cells = bandCells.get(b.key) || 1;
+    const h = cells * SLOT;
     const side = b.stride ? imgsz / b.stride : imgsz;
-    bands.push({ ...b, y, h, res: side + '×' + side });
+    bands.push({ ...b, cells, y, h, res: side + '×' + side });
     y += h + BAND_GAP;
   }
   const bandByKey = new Map(bands.map((b) => [b.key, b]));
@@ -250,30 +365,32 @@ export function buildArchLayout(graph) {
       place(id, laneKey, bandKey, order, dir);
     }
   };
-  fill('backbone', 'down', ARCH_SLOTS.backbone);
-  fill('fpn', 'up', ARCH_SLOTS.fpn);
-  fill('pan', 'down', ARCH_SLOTS.pan);
+  fill('backbone', 'down', slots.backbone);
+  fill('fpn', 'up', slots.fpn);
+  fill('pan', 'down', slots.pan);
 
   /* 检测头：Detect 对着金字塔中部，output 挂在它下面 */
-  const p4 = bandByKey.get('p4');
+  const p4 = bandByKey.get('p4') || bands[Math.max(0, bands.length - 1)];
   const headLane = laneByKey.get('head');
-  const detect = src.get('m23');
-  const outNode = src.get('output');
   const center = p4.y + p4.h / 2;
-  if (detect) {
+  const headNodes = slots.head.map((id) => src.get(id)).filter(Boolean);
+  headNodes.forEach((detect, i) => {
+    const offset = (i - (headNodes.length - 1) / 2) * SLOT;
     nodes.push({
       ...detect, lane: 'head', band: 'p4', color: blockColor(detect.block),
       x: headLane.x + (headLane.w - NODE_W_ARCH) / 2,
-      y: center - NODE_H_ARCH / 2, w: NODE_W_ARCH, h: NODE_H_ARCH,
+      y: center + offset - NODE_H_ARCH / 2, w: NODE_W_ARCH, h: NODE_H_ARCH,
     });
-  }
-  if (outNode) {
+  });
+  const outputTop = center + Math.max(0, (headNodes.length - 1) / 2) * SLOT + SLOT * 1.5;
+  const outputNodes = slots.output.map((id) => src.get(id)).filter(Boolean);
+  outputNodes.forEach((outNode, i) => {
     nodes.push({
       ...outNode, lane: 'head', band: 'p5', color: blockColor(outNode.block),
       x: headLane.x + (headLane.w - NODE_W_ARCH) / 2,
-      y: center + SLOT * 1.5, w: NODE_W_ARCH, h: NODE_H_ARCH,
+      y: outputTop + i * SLOT, w: NODE_W_ARCH, h: NODE_H_ARCH,
     });
-  }
+  });
 
   const byId = new Map(nodes.map((n) => [n.id, n]));
   const edges = graph.edges
@@ -291,7 +408,7 @@ export function buildArchLayout(graph) {
   return {
     nodes, byId, edges, incoming, lanes, bands, gutter,
     width, height, nodeW: NODE_W_ARCH, nodeH: NODE_H_ARCH, arch: true,
-    top: bandsTop,
+    top: bandsTop, slots,
   };
 }
 

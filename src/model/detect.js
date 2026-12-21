@@ -19,6 +19,7 @@ function iou(a, b) {
 export function decodeDetections(output, opts = {}) {
   const classNames = opts.classNames || null;
   if (!output) return [];
+  if (opts.end2end === true) return decodeEnd2End(output, opts, classNames);
   const { cands } = decodeCandidates(output, opts);
   if (!cands.length) return [];
   const { keep } = nmsTrace(cands, opts);
@@ -33,12 +34,51 @@ export function decodeDetections(output, opts = {}) {
   });
 }
 
+/** YOLO26 端到端输出 [1, K, 6]：每行 [x1, y1, x2, y2, score, classId]。
+    分数过滤后直接保留，不跑 NMS；anchor 下标来自 TopK 的 headAnchorIndexTensor。 */
+function decodeEnd2End(output, opts, classNames) {
+  const { dims, data } = output;
+  if (!dims || dims.length < 3 || dims[2] !== 6 || !data) return [];
+  const conf = opts.conf == null ? DEFAULTS.conf : opts.conf;
+  const count = Math.max(0, Number(dims[1]) || 0);
+  const anchorSrc = opts.anchorIndices && opts.anchorIndices.data
+    ? opts.anchorIndices.data
+    : opts.anchorIndices;
+  const anchorLen = anchorSrc && typeof anchorSrc.length === 'number' ? anchorSrc.length : 0;
+  const out = [];
+
+  for (let i = 0; i < count; i++) {
+    const base = i * 6;
+    const score = data[base + 4];
+    if (!Number.isFinite(score) || score < conf) continue;
+    const x1 = data[base];
+    const y1 = data[base + 1];
+    const x2 = data[base + 2];
+    const y2 = data[base + 3];
+    if (![x1, y1, x2, y2].every(Number.isFinite)) continue;
+    const classRaw = data[base + 5];
+    const classId = Number.isFinite(classRaw) ? Math.max(0, Math.round(classRaw)) : 0;
+    const anchorVal = i < anchorLen ? Number(anchorSrc[i]) : NaN;
+    out.push({
+      anchor: Number.isFinite(anchorVal) ? anchorVal : -1,
+      x1, y1, x2, y2,
+      w: x2 - x1,
+      h: y2 - y1,
+      score,
+      classId,
+      className: classNames ? classNames[classId] || ('#' + classId) : String(classId),
+    });
+  }
+  return out;
+}
+
 /** 第一步：把 [1,84,N] 铺回「每格一个预测」。
     DFL 已经在导出时解码过，所以每格的 4 个数值就是 (cx, cy, w, h)；
     剩下的 80 个是类别分数（sigmoid 之后）。按分数降序、取前 preNmsTop 个。
     检测头解剖页面直接复用这一步，保证和界面上显示的框是同一份数据。 */
 export function decodeCandidates(output, opts = {}) {
   const { conf, preNmsTop } = { ...DEFAULTS, ...opts };
+  const boxFormat = opts.boxFormat === 'xyxy' ? 'xyxy' : 'xywh';
   if (!output) return { nc: 0, n: 0, cands: [] };
   const { dims, data } = output;
   if (!dims || dims.length < 3) return { nc: 0, n: 0, cands: [] };
@@ -54,14 +94,21 @@ export function decodeCandidates(output, opts = {}) {
       if (s > best) { best = s; bestId = c; }
     }
     if (best < conf) continue;
-    const cx = data[i];
-    const cy = data[n + i];
-    const w = data[2 * n + i];
-    const h = data[3 * n + i];
+    const a0 = data[i];
+    const a1 = data[n + i];
+    const a2 = data[2 * n + i];
+    const a3 = data[3 * n + i];
+    const cx = boxFormat === 'xyxy' ? (a0 + a2) / 2 : a0;
+    const cy = boxFormat === 'xyxy' ? (a1 + a3) / 2 : a1;
+    const w = boxFormat === 'xyxy' ? a2 - a0 : a2;
+    const h = boxFormat === 'xyxy' ? a3 - a1 : a3;
     cands.push({
       anchor: i,
       cx, cy, w, h,
-      x1: cx - w / 2, y1: cy - h / 2, x2: cx + w / 2, y2: cy + h / 2,
+      x1: boxFormat === 'xyxy' ? a0 : cx - w / 2,
+      y1: boxFormat === 'xyxy' ? a1 : cy - h / 2,
+      x2: boxFormat === 'xyxy' ? a2 : cx + w / 2,
+      y2: boxFormat === 'xyxy' ? a3 : cy + h / 2,
       score: best, classId: bestId,
     });
   }

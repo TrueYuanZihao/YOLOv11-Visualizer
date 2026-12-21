@@ -26,9 +26,20 @@ function classScore(output, index, classId) {
   return output.data[(4 + classId) * n + index];
 }
 
-export function buildCausalTrace({ detection, imgsz = 320, output = null, graph = null }) {
+export function buildCausalTrace({
+  detection,
+  imgsz = 320,
+  output = null,
+  rawOutput = null,
+  graph = null,
+  headId = 'm23',
+  headInputs = HEAD_INPUTS,
+}) {
   if (!detection || !imgsz) return null;
-  const grids = scaleGrids(imgsz);
+  const rootId = headId || 'm23';
+  const inputs = Array.isArray(headInputs) && headInputs.length ? headInputs : HEAD_INPUTS;
+  const grids = scaleGrids(imgsz, inputs);
+  const scoreOutput = rawOutput || output;
   const source = anchorAt(grids, detection.anchor);
   const cx = (detection.x1 + detection.x2) / 2;
   const cy = (detection.y1 + detection.y2) / 2;
@@ -50,7 +61,7 @@ export function buildCausalTrace({ detection, imgsz = 320, output = null, graph 
       y: (gy + 0.5) * g.stride,
       cell: g.stride,
       rf: Math.min(imgsz, g.stride * 4),
-      score: classScore(output, index, detection.classId),
+      score: classScore(scoreOutput, index, detection.classId),
       color: TRACE_SCALE_COLORS[g.scale] || '#ffd166',
     };
   });
@@ -60,15 +71,16 @@ export function buildCausalTrace({ detection, imgsz = 320, output = null, graph 
     ? graph.edges.map((e) => ({ ...e, key: e.key || (e.from + '->' + e.to) }))
     : [];
 
-  const upstream = graph ? ancestorsOf('m23', edges) : { nodes: new Set(), edgeKeys: new Set() };
+  const upstream = graph ? ancestorsOf(rootId, edges) : { nodes: new Set(), edgeKeys: new Set() };
   const primary = sourceAnchor ? ancestorsOf(sourceAnchor.id, edges) : { nodes: new Set(), edgeKeys: new Set() };
-  upstream.nodes.add('m23');
-  primary.nodes.add('m23');
+  upstream.nodes.add(rootId);
+  primary.nodes.add(rootId);
   if (sourceAnchor) {
     for (const e of edges) {
-      if (e.from === sourceAnchor.id && e.to === 'm23') primary.edgeKeys.add(e.key);
+      if (e.from === sourceAnchor.id && e.to === rootId) primary.edgeKeys.add(e.key);
     }
   }
+  const headIds = inputs.map((h) => h.id);
 
   return {
     key: detectionKey(detection),
@@ -78,8 +90,10 @@ export function buildCausalTrace({ detection, imgsz = 320, output = null, graph 
     sourceAnchor,
     sourceId: sourceAnchor ? sourceAnchor.id : null,
     sourceScale: sourceAnchor ? sourceAnchor.scale : null,
-    headIds: TRACE_HEAD_IDS.filter((id) => upstream.nodes.has(id)),
-    rootId: 'm23',
+    headIds: headIds.filter((id) => upstream.nodes.has(id)),
+    rootId,
+    headId: rootId,
+    headInputs: inputs.map((h) => ({ ...h })),
     nodeIds: upstream.nodes,
     edgeKeys: upstream.edgeKeys,
     primaryNodeIds: primary.nodes,

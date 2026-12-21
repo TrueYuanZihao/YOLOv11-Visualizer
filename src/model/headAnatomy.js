@@ -19,10 +19,11 @@ export const DFL_BINS = 16;
  * 三个尺度的网格表。offset 是该尺度在 output0 最后一维里的起始下标：
  * ultralytics 按 P3 → P4 → P5 拼接，同一尺度内按行优先展平（k = gy * gw + gx）。
  */
-export function scaleGrids(imgsz) {
+export function scaleGrids(imgsz, headInputs = HEAD_INPUTS) {
+  const inputs = Array.isArray(headInputs) && headInputs.length ? headInputs : HEAD_INPUTS;
   const out = [];
   let offset = 0;
-  for (const h of HEAD_INPUTS) {
+  for (const h of inputs) {
     const g = Math.max(1, Math.round(imgsz / h.stride));
     out.push({ ...h, gw: g, gh: g, count: g * g, offset });
     offset += g * g;
@@ -53,8 +54,8 @@ export function sliceGrid(plane, grid) {
  *   classMax   / classArg —— 每个类在所有格点上的最大值及其位置（右侧类别排行）。
  * 2100 × 80 = 16.8 万次比较，一次几毫秒，改阈值不用重算。
  */
-export function analyzeOutput(output, imgsz, classNames) {
-  const grids = scaleGrids(imgsz);
+export function analyzeOutput(output, imgsz, classNames, headInputs = HEAD_INPUTS) {
+  const grids = scaleGrids(imgsz, headInputs);
   if (!output || !output.dims || output.dims.length < 3) {
     return { grids, n: 0, nc: 0, bestScore: null, bestClass: null, classMax: null, ranked: [] };
   }
@@ -95,7 +96,11 @@ export function classPlane(output, c) {
 }
 
 /** 单个格点的完整读数：4 个几何量 + 按分数排好序的 80 个类别分数。 */
-export function anchorDetail(output, index, classNames, topK = 8) {
+export function anchorDetail(output, index, classNames, topK = 8, boxFormat = 'xywh') {
+  if (typeof topK === 'string') {
+    boxFormat = topK;
+    topK = 8;
+  }
   const n = output.dims[2];
   const nc = output.dims[1] - BOX_CHANNELS;
   const d = output.data;
@@ -105,11 +110,16 @@ export function anchorDetail(output, index, classNames, topK = 8) {
   for (let c = 0; c < nc; c++) scores.push({ id: c, name: name(c), p: d[(BOX_CHANNELS + c) * n + index] });
   scores.sort((a, b) => b.p - a.p);
 
+  const a0 = d[index];
+  const a1 = d[n + index];
+  const a2 = d[2 * n + index];
+  const a3 = d[3 * n + index];
+  const xyxy = boxFormat === 'xyxy';
   return {
-    cx: d[index],
-    cy: d[n + index],
-    w: d[2 * n + index],
-    h: d[3 * n + index],
+    cx: xyxy ? (a0 + a2) / 2 : a0,
+    cy: xyxy ? (a1 + a3) / 2 : a1,
+    w: xyxy ? a2 - a0 : a2,
+    h: xyxy ? a3 - a1 : a3,
     top: scores.slice(0, topK),
     best: scores[0],
   };
