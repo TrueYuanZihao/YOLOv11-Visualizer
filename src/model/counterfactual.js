@@ -134,6 +134,38 @@ function rectMask(op, W, H) {
   return { mask, minX: x0, minY: y0, maxX: x1, maxY: y1 };
 }
 
+/** 把一组干预操作产生的像素掩码做并集，返回去重后的真实遮盖面积。 */
+export function computeMaskCoverage(ops = [], width = 320, height = 320) {
+  const W = Math.max(1, Math.floor(Number(width) || 320));
+  const H = Math.max(1, Math.floor(Number(height) || 320));
+  const totalPixels = W * H;
+  const union = new Uint8Array(totalPixels);
+  let coveredPixels = 0;
+
+  for (const op of ops || []) {
+    if (!op) continue;
+    const maskInfo = op.kind === 'stroke' ? strokeMask(op, W, H) : rectMask(op, W, H);
+    if (!maskInfo) continue;
+    const { mask, minX, minY, maxX, maxY } = maskInfo;
+    for (let y = minY; y <= maxY; y++) {
+      const row = y * W;
+      for (let x = minX; x <= maxX; x++) {
+        const i = row + x;
+        if (mask[i] && !union[i]) {
+          union[i] = 1;
+          coveredPixels++;
+        }
+      }
+    }
+  }
+
+  return {
+    coveredPixels,
+    totalPixels,
+    ratio: totalPixels > 0 ? coveredPixels / totalPixels : 0,
+  };
+}
+
 function applyTool(data, maskInfo, tool, W, H) {
   const { mask, minX, minY, maxX, maxY } = maskInfo;
 

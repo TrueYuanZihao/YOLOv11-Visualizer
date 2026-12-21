@@ -61,6 +61,7 @@ export default function AttentionLab({
   dets = [],
   imgsz = 320,
   sceneName = '',
+  onInspectHead,
   onClose,
 }) {
   const parsed = useMemo(() => {
@@ -113,6 +114,19 @@ export default function AttentionLab({
     if (!attentionTensor || !parsed) return null;
     try { return compareHeads(attentionTensor); } catch (err) { return null; }
   }, [attentionTensor, parsed]);
+
+  useEffect(() => {
+    if (!onInspectHead || mode !== 'query' || headMode === 'avg' || !row || !headCompare) return;
+    const head = Number(headMode);
+    if (head !== 0 && head !== 1) return;
+    onInspectHead({
+      headMode: head,
+      qIndex: row.qIndex,
+      entropy: row.normEntropy,
+      headL1: headCompare.avgL1,
+      avgCosine: headCompare.avgCosine,
+    });
+  }, [onInspectHead, mode, headMode, row, headCompare]);
 
   const matrix = useMemo(() => {
     if (!parsed) return null;

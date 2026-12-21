@@ -9,6 +9,7 @@ import { isAbortError } from '../model/session.js';
 import { detectionKey, buildCausalTrace } from '../model/causalTrace.js';
 import {
   renderPerturbedCanvas, makePresetOp, diffDetections, layerDiffPlane, computeLayerProfile,
+  computeMaskCoverage,
 } from '../model/counterfactual.js';
 import {
   buildOcclusionGrid, runOcclusionScan, summarizeOcclusion,
@@ -116,9 +117,11 @@ export default function CounterfactualLab({
   conf = 0.25,
   iou = 0.45,
   sceneName = '',
+  activeSampleId = null,
   graph = null,
   seed = null,
   runCounterfactual,
+  onExperimentUpdate,
   onClose,
 }) {
   const classNames = useMemo(() => (meta && meta.classNames) || [], [meta]);
@@ -262,6 +265,11 @@ export default function CounterfactualLab({
   const targetPertKey = targetRow && targetRow.pertDet ? detectionKey(targetRow.pertDet) : null;
 
   /* ---------- 干扰画布 + 真实前向 ---------- */
+  const coverage = useMemo(
+    () => computeMaskCoverage(ops, imgsz, imgsz),
+    [ops, imgsz],
+  );
+
   const pertCanvas = useMemo(
     () => (baseCanvas ? renderPerturbedCanvas(baseCanvas, ops) : null),
     [baseCanvas, ops],
@@ -312,6 +320,24 @@ export default function CounterfactualLab({
       controller.abort();
     };
   }, [activeMode, baseCanvas, pertCanvas, ops.length, runCounterfactual, conf, iou, classNames]);
+
+  useEffect(() => {
+    if (!onExperimentUpdate) return;
+    onExperimentUpdate({
+      activeMode,
+      opsCount: ops.length,
+      coverageRatio: coverage.ratio,
+      coveredPixels: coverage.coveredPixels,
+      totalPixels: coverage.totalPixels,
+      fateRows,
+      activeSampleId,
+      status: activeMode === 'paint' ? status : occStatus,
+      finished: activeMode === 'paint' && status === 'done' && !!pertResult && ops.length > 0,
+    });
+  }, [
+    onExperimentUpdate, activeMode, ops.length, coverage.ratio, coverage.coveredPixels,
+    coverage.totalPixels, fateRows, activeSampleId, status, occStatus, pertResult,
+  ]);
 
   useEffect(() => () => {
     runSeqRef.current += 1;
@@ -653,6 +679,9 @@ export default function CounterfactualLab({
       data-cf-elapsed-ms={Math.round(elapsedMs)}
       data-cf-run-id={pertResult ? pertResult.runId : 0}
       data-cf-ops={ops.length}
+      data-cf-coverage={coverage.ratio.toFixed(6)}
+      data-cf-covered-pixels={coverage.coveredPixels}
+      data-cf-total-pixels={coverage.totalPixels}
       data-cf-occ-state={occStatus}
       data-cf-occ-grid-size={occGridSize}
       data-cf-occ-done={occDone}
@@ -728,7 +757,13 @@ export default function CounterfactualLab({
               </section>
 
               <section className="cf-card">
-                <div className="cf-card-title">操作历史 <span>已施加 <b data-cf-ops-count>{ops.length}</b> 步</span></div>
+                <div className="cf-card-title">
+                  操作历史
+                  <span>
+                    已施加 <b data-cf-ops-count>{ops.length}</b> 步 · 已遮盖面积
+                    <b data-cf-coverage-label> {(coverage.ratio * 100).toFixed(1)}%</b>
+                  </span>
+                </div>
                 <div className="cf-actions">
                   <button type="button" className="cf-btn" data-cf-undo onClick={undo} disabled={ops.length === 0}>撤销上一步</button>
                   <button type="button" className="cf-btn" data-cf-clear onClick={clearOps} disabled={ops.length === 0}>清空还原</button>

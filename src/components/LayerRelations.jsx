@@ -30,7 +30,7 @@ const OUT_COLOR = '#c78bff';
 export default function LayerRelations(props) {
   const {
     graph, layers, imgsz, inputCanvas, version, byId, tensorOf,
-    seed, onClose, onGoToLayer, onOpenHead,
+    seed, onClose, onGoToLayer, onOpenHead, onVerifyConcat,
   } = props;
 
   const skips = useMemo(() => (graph ? skipEdges(graph) : []), [graph]);
@@ -140,6 +140,27 @@ export default function LayerRelations(props) {
     if (!seg || !aMeta.tensor || !bMeta.tensor) return null;
     return compareChannelBlock(aMeta.tensor, bMeta.tensor, seg);
   }, [seg, aMeta.tensor, bMeta.tensor]);
+
+  useEffect(() => {
+    if (!onVerifyConcat) return;
+    if (mode !== 'skip' || !edge || !seg || !verify || !verify.comparable) {
+      onVerifyConcat(null);
+      return;
+    }
+    onVerifyConcat({
+      mode,
+      sourceId: edge.from,
+      targetId: edge.to,
+      sourceSegment: seg.from,
+      segChannels: seg.channels,
+      segStart: seg.start,
+      segEnd: seg.end,
+      comparable: verify.comparable,
+      identical: verify.identical,
+      maxDiff: verify.maxDiff,
+      meanDiff: verify.meanDiff,
+    });
+  }, [onVerifyConcat, mode, edge, seg, verify]);
 
   const restRange = useMemo(() => {
     if (!seg || !bMeta.shape) return null;

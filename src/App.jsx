@@ -31,7 +31,12 @@ import CausalTracePanel from './components/CausalTracePanel.jsx';
 import SamplePicker from './components/SamplePicker.jsx';
 import CounterfactualLab from './components/CounterfactualLab.jsx';
 import AttentionLab from './components/AttentionLab.jsx';
+import ChallengeDrawer from './components/ChallengeDrawer.jsx';
 import { concatBreakdown } from './model/relations.js';
+import {
+  CHALLENGES, loadChallengeProgress, resetChallengeProgress, saveChallengeProgress,
+  summarizeChallenges,
+} from './model/challenges.js';
 
 function loadImage(src) {
   return new Promise((resolve, reject) => {
@@ -79,6 +84,10 @@ function makeMapCanvas(tensor, shape, opts) {
 
 const NO_STAGES = [];
 
+function emptyAttentionSeen() {
+  return { heads: { 0: false, 1: false }, headL1: 0, avgCosine: null, entropies: {} };
+}
+
 const DEFAULT_VIZ = {
   colormap: 'viridis',
   gamma: 1,
@@ -108,6 +117,13 @@ export default function App() {
   const [counterfactualOpen, setCounterfactualOpen] = useState(false);
   const [counterfactualSeed, setCounterfactualSeed] = useState(null);
   const [attentionOpen, setAttentionOpen] = useState(false);
+  const [challengeOpen, setChallengeOpen] = useState(false);
+  const [challengeProgress, setChallengeProgress] = useState(() => loadChallengeProgress());
+  const [challengeToast, setChallengeToast] = useState(null);
+  const [justPassedId, setJustPassedId] = useState(null);
+  const [concatVerify, setConcatVerify] = useState(null);
+  const [attentionSeen, setAttentionSeen] = useState(() => emptyAttentionSeen());
+  const [counterfactualExperiment, setCounterfactualExperiment] = useState(null);
   const [guideDone, setGuideDone] = useState(() => {
     try { return window.localStorage.getItem('yolo11-guide-done') === '1'; } catch (err) { return false; }
   });
@@ -136,6 +152,8 @@ export default function App() {
   const abortRef = useRef(null);
   const imageReqRef = useRef(0);
   const fileRef = useRef(null);
+  const challengeToastTimerRef = useRef(null);
+  const justPassedTimerRef = useRef(null);
 
   const index = useMemo(() => buildLayerIndex(layers), [layers]);
   indexRef.current = index;
@@ -148,6 +166,10 @@ export default function App() {
   const attentionTensor = useMemo(
     () => (result && attentionName && result.map ? result.map[attentionName] || null : null),
     [result, attentionName],
+  );
+  const challengeSummary = useMemo(
+    () => summarizeChallenges(challengeProgress),
+    [challengeProgress],
   );
 
   /* 层间关系浮层：seed 决定打开时停在 A/B 还是某条跳连上 */
@@ -290,6 +312,7 @@ export default function App() {
     setHeadOpen(false);
     setRelOpen(false);
     setReplay((r) => (r.playing ? { ...r, playing: false } : r));
+    setCounterfactualExperiment(null);
     setCounterfactualSeed(seed || null);
     setCounterfactualOpen(true);
   }, []);
@@ -297,6 +320,7 @@ export default function App() {
   const closeCounterfactual = useCallback(() => {
     setCounterfactualOpen(false);
     setCounterfactualSeed(null);
+    setCounterfactualExperiment(null);
   }, []);
 
   const openAttention = useCallback(() => {
@@ -324,6 +348,8 @@ export default function App() {
 
   const startGuide = useCallback(() => {
     closeGuideOverlays();
+    setChallengeOpen(false);
+    setChallengeToast(null);
     setSelectedDetKey(null);
     setView('2d');
     setHeadIdx(null);
@@ -485,6 +511,89 @@ export default function App() {
     if (!causalTrace) return;
     openCounterfactual({ mode: 'occlusion', targetKey: causalTrace.key });
   }, [causalTrace, openCounterfactual]);
+
+  const handleVerifyConcat = useCallback((info) => {
+    setConcatVerify(info);
+  }, []);
+
+  const handleInspectHead = useCallback((info) => {
+    if (!info || (info.headMode !== 0 && info.headMode !== 1)) return;
+    setAttentionSeen((prev) => ({
+      heads: { ...prev.heads, [info.headMode]: true },
+      headL1: Number.isFinite(info.headL1) ? info.headL1 : prev.headL1,
+      avgCosine: Number.isFinite(info.avgCosine) ? info.avgCosine : prev.avgCosine,
+      entropies: { ...prev.entropies, [info.headMode]: info.entropy },
+    }));
+  }, []);
+
+  const handleExperimentUpdate = useCallback((update) => {
+    setCounterfactualExperiment(update);
+  }, []);
+
+  const challengeState = useMemo(() => ({
+    activeSampleId,
+    causalTrace,
+    relOpen,
+    concatVerify,
+    attentionSeen,
+    counterfactual: counterfactualExperiment,
+  }), [
+    activeSampleId, causalTrace, relOpen, concatVerify, attentionSeen, counterfactualExperiment,
+  ]);
+
+  const challengeChecks = useMemo(() => {
+    const out = {};
+    for (const challenge of CHALLENGES) {
+      try {
+        out[challenge.id] = challenge.check(challengeState);
+      } catch (err) {
+        out[challenge.id] = { passed: false, metricText: '判题状态暂不可用' };
+      }
+    }
+    return out;
+  }, [challengeState]);
+
+  useEffect(() => {
+    const next = { version: 1, completed: { ...challengeProgress.completed } };
+    const updates = [];
+    for (const challenge of CHALLENGES) {
+      const result = challengeChecks[challenge.id];
+      if (!result || !result.passed) continue;
+      const prev = next.completed[challenge.id] || null;
+      const stars = result.stars != null
+        ? result.stars
+        : (prev && prev.stars != null ? prev.stars : null);
+      const firstPass = !prev;
+      const starImproved = !!prev && result.stars != null && result.stars > (prev.stars || 0);
+      if (!firstPass && !starImproved) continue;
+      next.completed[challenge.id] = {
+        stars,
+        metricText: result.metricText || (prev && prev.metricText) || '',
+        at: new Date().toISOString(),
+      };
+      updates.push({ challenge, result, stars, starImproved });
+    }
+    if (!updates.length) return;
+    setChallengeProgress(saveChallengeProgress(next));
+    const last = updates[updates.length - 1];
+    const starBadge = last.stars ? '★'.repeat(last.stars) : null;
+    const detail = [starBadge, last.result.metricText].filter(Boolean).join(' · ');
+    setChallengeToast({
+      id: Date.now(),
+      message: (last.starImproved ? '★ 星级提升：' : '✓ 通关：')
+        + last.challenge.title + (detail ? '（' + detail + '）' : ''),
+    });
+    setJustPassedId(last.challenge.id);
+    if (challengeToastTimerRef.current) clearTimeout(challengeToastTimerRef.current);
+    if (justPassedTimerRef.current) clearTimeout(justPassedTimerRef.current);
+    challengeToastTimerRef.current = setTimeout(() => setChallengeToast(null), 6000);
+    justPassedTimerRef.current = setTimeout(() => setJustPassedId(null), 2600);
+  }, [challengeChecks, challengeProgress]);
+
+  useEffect(() => () => {
+    if (challengeToastTimerRef.current) clearTimeout(challengeToastTimerRef.current);
+    if (justPassedTimerRef.current) clearTimeout(justPassedTimerRef.current);
+  }, []);
 
   useEffect(() => {
     setSelectedDetKey(null);
@@ -700,6 +809,11 @@ export default function App() {
     setAttentionOpen(false);
     setCounterfactualOpen(false);
     setCounterfactualSeed(null);
+    setCounterfactualExperiment(null);
+    setConcatVerify(null);
+    setAttentionSeen(emptyAttentionSeen());
+    setChallengeToast(null);
+    setJustPassedId(null);
     setHeadIdx(null);
     setReplay((r) => (r.playing ? { ...r, playing: false } : r));
     setResult(null);
@@ -749,6 +863,43 @@ export default function App() {
     fileRef.current.dispatchEvent(new Event('change', { bubbles: true }));
   }, []);
 
+  const goChallenge = useCallback(async (id) => {
+    closeGuideOverlays();
+    setReplay((r) => (r.playing ? { ...r, playing: false } : r));
+    if (id === 'scale-p3') {
+      const bus = getSampleById('bus');
+      if (bus) await selectSample(bus);
+      return;
+    }
+    if (id === 'concat-zero') {
+      if (result && graph) openRelations({ mode: 'skip' });
+      return;
+    }
+    if (id === 'c2psa-heads') {
+      openAttention();
+      return;
+    }
+    if (id === 'minimal-occlusion') {
+      const street = getSampleById('street');
+      if (street) await selectSample(street);
+      openCounterfactual({ mode: 'paint' });
+    }
+  }, [
+    closeGuideOverlays, selectSample, result, graph, openRelations, openAttention, openCounterfactual,
+  ]);
+
+  const handleResetChallenges = useCallback(() => {
+    setChallengeProgress(resetChallengeProgress());
+    setSelectedDetKey(null);
+    setConcatVerify(null);
+    setAttentionSeen(emptyAttentionSeen());
+    setCounterfactualExperiment(null);
+    setChallengeToast(null);
+    setJustPassedId(null);
+    if (challengeToastTimerRef.current) clearTimeout(challengeToastTimerRef.current);
+    if (justPassedTimerRef.current) clearTimeout(justPassedTimerRef.current);
+  }, []);
+
   const stackMode = view === 'channels' ? 'channels' : 'pyramid';
 
   const onPickChannel = useCallback((c) => {
@@ -782,6 +933,20 @@ export default function App() {
             title="约 6 分钟，边操作边理解界面"
           >
             <span className="guide-mark">?</span>{guideDone ? '复习引导' : '新手引导'}
+          </button>
+          <button
+            type="button"
+            className={'btn challenge-open-btn' + (challengeOpen ? ' is-open' : '')}
+            data-tour="challenges-open"
+            aria-expanded={challengeOpen}
+            disabled={!result}
+            onClick={() => setChallengeOpen((value) => !value)}
+            title="4 个由真实推理自动判题的探究实验"
+          >
+            <span>探究实验</span>
+            <i className="challenge-count" data-challenge-count>
+              {challengeSummary.completedCount}/{challengeSummary.total}
+            </i>
           </button>
           <div className="topbar-group" role="group" aria-label="剖析工具">
             <button type="button" className="btn accent" data-tour="head-open" disabled={!result} onClick={() => setHeadOpen(true)}>检测头解剖</button>
@@ -955,6 +1120,7 @@ export default function App() {
           onClose={() => setRelOpen(false)}
           onGoToLayer={(id) => { setRelOpen(false); if (id) setSelId(id); }}
           onOpenHead={result.map.output0 ? () => { setRelOpen(false); setHeadOpen(true); } : null}
+          onVerifyConcat={handleVerifyConcat}
         />
       ) : null}
 
@@ -969,9 +1135,11 @@ export default function App() {
           conf={viz.conf}
           iou={viz.iou}
           sceneName={imageName}
+          activeSampleId={activeSampleId}
           graph={graph}
           seed={counterfactualSeed}
           runCounterfactual={runCounterfactual}
+          onExperimentUpdate={handleExperimentUpdate}
           onClose={closeCounterfactual}
         />
       ) : null}
@@ -984,7 +1152,28 @@ export default function App() {
           dets={dets}
           imgsz={imgsz}
           sceneName={imageName}
+          onInspectHead={handleInspectHead}
           onClose={closeAttention}
+        />
+      ) : null}
+
+      {!guideOpen ? (
+        <ChallengeDrawer
+          open={challengeOpen}
+          progress={challengeProgress}
+          checks={challengeChecks}
+          toast={challengeToast}
+          justPassedId={justPassedId}
+          canGo={{
+            'scale-p3': !!result,
+            'concat-zero': !!result && !!graph,
+            'c2psa-heads': !!attentionTensor,
+            'minimal-occlusion': !!result && !!pre,
+          }}
+          onOpen={() => setChallengeOpen(true)}
+          onCollapse={() => setChallengeOpen(false)}
+          onGo={goChallenge}
+          onReset={handleResetChallenges}
         />
       ) : null}
 
