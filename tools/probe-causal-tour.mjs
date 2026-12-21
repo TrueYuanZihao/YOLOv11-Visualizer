@@ -85,7 +85,7 @@ const clickNext = async () => {
 };
 
 try {
-  await page.goto(process.argv[2] || 'http://localhost:5173/', { waitUntil: 'domcontentloaded' });
+  await page.goto(process.argv[2] || 'http://localhost:5173/', { waitUntil: 'domcontentloaded', timeout: 60000 });
   await waitFor(
     () => document.querySelector('.topbar-right .pill:last-child')?.textContent.includes('前向完成'),
     '前向完成',

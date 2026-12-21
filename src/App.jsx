@@ -171,6 +171,10 @@ export default function App() {
     () => summarizeChallenges(challengeProgress),
     [challengeProgress],
   );
+  const skipEdges = useMemo(
+    () => (graph ? graph.edges.filter((edge) => edge && edge.kind === 'skip') : []),
+    [graph],
+  );
 
   /* 层间关系浮层：seed 决定打开时停在 A/B 还是某条跳连上 */
   const openRelations = useCallback((seed) => {
@@ -949,18 +953,18 @@ export default function App() {
             </i>
           </button>
           <div className="topbar-group" role="group" aria-label="剖析工具">
-            <button type="button" className="btn accent" data-tour="head-open" disabled={!result} onClick={() => setHeadOpen(true)}>检测头解剖</button>
-            <button type="button" className="btn accent" data-tour="counterfactual-open" disabled={!result || !pre} onClick={() => openCounterfactual()}>反事实实验</button>
+            <button type="button" className="btn nav-btn nav-head" data-tour="head-open" disabled={!result} onClick={() => setHeadOpen(true)}><span className="nav-dot" aria-hidden="true" />检测头解剖</button>
+            <button type="button" className="btn nav-btn nav-counterfactual" data-tour="counterfactual-open" disabled={!result || !pre} onClick={() => openCounterfactual()}><span className="nav-dot" aria-hidden="true" />反事实实验</button>
             <button
               type="button"
-              className="btn accent"
+              className="btn nav-btn nav-attention"
               data-tour="attention-open"
               disabled={!attentionTensor}
               onClick={openAttention}
               title="查看 m10 C2PSA 真实自注意力权重"
-            >C2PSA注意</button>
-            <button type="button" className="btn accent" data-tour="relations-open" disabled={!result || !graph} onClick={() => openRelations(null)}>层间关系</button>
-            <button type="button" className="btn accent" data-tour="structure-open" disabled={!graph} onClick={() => setStructureOpen(true)}>网络结构图</button>
+            ><span className="nav-dot" aria-hidden="true" />C2PSA注意</button>
+            <button type="button" className="btn nav-btn nav-relations" data-tour="relations-open" disabled={!result || !graph} onClick={() => openRelations(null)}><span className="nav-dot" aria-hidden="true" />层间关系</button>
+            <button type="button" className="btn nav-btn nav-structure" data-tour="structure-open" disabled={!graph} onClick={() => setStructureOpen(true)}><span className="nav-dot" aria-hidden="true" />网络结构图</button>
           </div>
           <span
             className="pill topbar-image"
@@ -1002,6 +1006,7 @@ export default function App() {
           viz={viz} setViz={setViz}
           energy={energy}
           stackItems={stackItems} stackProgress={stackProgress} stackMode={stackMode}
+          skipEdges={skipEdges}
           onSelect={setSelId} resetSignal={resetSignal}
           isDetectLayer={isDetectLayer}
           onOpenHead={result ? () => setHeadOpen(true) : null}

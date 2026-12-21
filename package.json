@@ -32,7 +32,8 @@
     "probe:counterfactual": "node tools/probe-counterfactual.mjs http://localhost:5173/",
     "probe:occlusion": "node tools/probe-occlusion.mjs http://localhost:5173/",
     "probe:attention": "node tools/probe-attention.mjs http://localhost:5173/",
-    "probe:challenges": "node tools/probe-challenges.mjs http://localhost:5173/"
+    "probe:challenges": "node tools/probe-challenges.mjs http://localhost:5173/",
+    "probe:polish": "node tools/probe-polish.mjs http://localhost:5173/"
   },
   "dependencies": {
     "onnxruntime-web": "^1.30.0",

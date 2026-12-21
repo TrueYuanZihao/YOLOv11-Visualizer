@@ -16,6 +16,7 @@ export default function Viewport(props) {
   const {
     view, setView, layer, tensor, shape, inputTensor, inputCanvas, dets, imgsz,
     viz, setViz, energy, stackItems, stackProgress, stackMode, onSelect,
+    skipEdges,
     resetSignal, isDetectLayer, onOpenHead, version,
     onOpenRelation, concatInfo,
     replay, onReplayToggle, onReplayStep, onReplaySeek, onReplaySpeed, onReplayReset,
@@ -198,6 +199,7 @@ export default function Viewport(props) {
               mode={stackMode}
               explode={viz.explode}
               heightScale={viz.heightScale}
+              skipEdges={skipEdges}
               showLabels
               selectedKey={layer ? layer.id : null}
               onSelect={onSelect}
