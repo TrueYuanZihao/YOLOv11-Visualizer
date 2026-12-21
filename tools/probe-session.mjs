@@ -237,8 +237,8 @@ const queuedErrors = [
   result.abort.mainQueued,
 ];
 const checks = {
-  full25: result.fullCount === 25,
-  emptyFetchesAll: result.emptyFetchCount === 25,
+  full25: result.fullCount === 26,
+  emptyFetchesAll: result.emptyFetchCount === 26,
   fetchOnlyOutput0: result.fetched.keys.length === 1 && result.fetched.keys[0] === 'output0',
   fetchDims: JSON.stringify(result.fetched.dims) === JSON.stringify([1, 84, 2100]),
   fetchMaxAbsDiffZero: result.fetched.maxAbsDiff === 0,

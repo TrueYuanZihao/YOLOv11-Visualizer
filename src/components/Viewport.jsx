@@ -20,7 +20,7 @@ export default function Viewport(props) {
     onOpenRelation, concatInfo,
     replay, onReplayToggle, onReplayStep, onReplaySeek, onReplaySpeed, onReplayReset,
     headStage, causalTrace, onSelectDet, onClearTrace, onOpenCausalGraph,
-    onOpenCounterfactual,
+    onOpenCounterfactual, onOpenAttention,
   } = props;
 
   const shownTensor = isDetectLayer ? inputTensor : tensor;
@@ -108,6 +108,22 @@ export default function Viewport(props) {
             {onOpenRelation ? (
               <button type="button" className="btn accent banner-cta" onClick={onOpenRelation}>拆开看</button>
             ) : null}
+          </div>
+        ) : null}
+
+        {layer && layer.id === 'm10' && !headStage ? (
+          <div className="banner attn-banner">
+            <span>
+              这一层是 <b>m10 · C2PSA 位置敏感自注意力</b>：内部在 P5 的 10×10（stride=32）网格上运行 2 头自注意力，
+              且仅作用于 Split 拆分出的一半通道（128 / 256）。打开专属视图可查看真实 Softmax 权重、Top-5 关注目标与 Head 差异。
+            </span>
+            <button
+              type="button"
+              className="btn accent banner-cta"
+              data-banner-attention
+              disabled={!onOpenAttention}
+              onClick={onOpenAttention}
+            >查看 C2PSA 自注意力</button>
           </div>
         ) : null}
 

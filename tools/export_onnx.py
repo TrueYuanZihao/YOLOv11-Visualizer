@@ -71,6 +71,23 @@ def module_output(model, idx):
     return cand[-1] if cand else None
 
 
+def attention_output(model):
+    """自动定位 m10 C2PSA 内部真实的注意力 Softmax 输出张量。"""
+    candidates = []
+    for n in model.graph.node:
+        if not n.name.startswith("/model.10/") or n.op_type != "Softmax" or not n.output:
+            continue
+        t = n.output[0]
+        if not t:
+            continue
+        score = 2 if "attn" in n.name.lower() else 1
+        candidates.append((score, n.name, t))
+    if not candidates:
+        raise SystemExit("attention Softmax tensor under /model.10/ not found")
+    candidates.sort(key=lambda item: item[0], reverse=True)
+    return candidates[0][2]
+
+
 def shape_of(vi_map, name):
     """返回 [dims...]，动态维用字符串占位。"""
     v = vi_map.get(name)
@@ -100,7 +117,7 @@ def tensor_report(model):
     return rows
 
 
-def build_layers(model):
+def build_layers(model, attention_tensor=None):
     vi = {}
     for coll in (model.graph.value_info, model.graph.input, model.graph.output):
         for v in coll:
@@ -118,9 +135,12 @@ def build_layers(model):
         if t is None:
             continue
         name, block, group, stride, desc = LAYER_META[i]
-        layers.append({"id": "m%d" % i, "name": name, "block": block, "group": group,
-                       "stride": stride, "tensor": t, "shape": shape_of(vi, t), "desc": desc,
-                       "module": i})
+        entry = {"id": "m%d" % i, "name": name, "block": block, "group": group,
+                 "stride": stride, "tensor": t, "shape": shape_of(vi, t), "desc": desc,
+                 "module": i}
+        if i == 10 and attention_tensor:
+            entry["attentionTensor"] = attention_tensor
+        layers.append(entry)
     layers.append({"id": "output", "name": "输出层 · NMS 之后", "block": "Output", "group": "output",
                    "stride": 1, "tensor": "output0", "shape": shape_of(vi, "output0"),
                    "desc": "三个尺度汇总的候选，经置信度筛选与非极大值抑制后得到最终检测框。"})
@@ -135,16 +155,16 @@ def patch_outputs(model, layers):
     existing = {o.name for o in model.graph.output}
     added = []
     for L in layers:
-        t = L.get("tensor")
-        if not t or t in existing:
-            continue
-        v = vi.get(t)
-        if v is not None:
-            model.graph.output.append(v)
-        else:
-            model.graph.output.append(onnx.helper.make_tensor_value_info(t, onnx.TensorProto.FLOAT, None))
-        existing.add(t)
-        added.append(t)
+        for t in (L.get("tensor"), L.get("attentionTensor")):
+            if not t or t in existing:
+                continue
+            v = vi.get(t)
+            if v is not None:
+                model.graph.output.append(v)
+            else:
+                model.graph.output.append(onnx.helper.make_tensor_value_info(t, onnx.TensorProto.FLOAT, None))
+            existing.add(t)
+            added.append(t)
     return added
 
 
@@ -175,7 +195,8 @@ def main():
     except Exception as e:
         print("WARN shape inference failed:", e)
 
-    layers = build_layers(model)
+    attention_tensor = attention_output(model)
+    layers = build_layers(model, attention_tensor)
     added = patch_outputs(model, layers)
     print("added %d intermediate outputs" % len(added))
 
@@ -186,7 +207,8 @@ def main():
     names = yolo.names if isinstance(yolo.names, dict) else {i: n for i, n in enumerate(yolo.names)}
     meta = {"imgsz": args.imgsz, "dynamic": not args.static, "opset": args.opset,
             "nc": len(names), "classNames": [names[i] for i in sorted(names)],
-            "weights": WEIGHTS.name, "groups": GROUP_LABEL}
+            "weights": WEIGHTS.name, "groups": GROUP_LABEL,
+            "attentionTensor": attention_tensor}
     (OUT_DIR / "layers.json").write_text(
         json.dumps({"meta": meta, "layers": layers}, ensure_ascii=False, indent=1), encoding="utf-8")
     print("saved ->", OUT_DIR / "layers.json")

@@ -158,7 +158,7 @@ try {
 
   const initial = await waitFor(async () => {
     const state = await readMain();
-    return state.phase === 'done' && state.tensors === 25 && state.detCount > 0 ? state : false;
+    return state.phase === 'done' && state.tensors === 26 && state.detCount > 0 ? state : false;
   }, 'initial street forward', 120000);
 
   const baselineBicycle = initial.rows.find((row) => row.className === 'bicycle') || null;
@@ -288,7 +288,7 @@ try {
   const expectedTruthNote = '遮挡敏感度热力图属于前向像素干预归因实验，不是反向传播梯度（Grad-CAM）或自注意力权重；数值受网格密度、遮挡块尺寸与 114 填充灰值影响。';
 
   const checks = {
-    initialStreetDone: initial.phase === 'done' && initial.tensors === 25 && initial.detCount > 0,
+    initialStreetDone: initial.phase === 'done' && initial.tensors === 26 && initial.detCount > 0,
     topbar1280NoOverflow: initial.topbar.scrollWidth <= initial.topbar.clientWidth,
     modeSwitchesToOcclusion: occInitial.activeMode === 'occlusion' && occInitial.paintModeOn === false,
     occlusionCanvasAndLegendVisible: occInitial.canvasVisible && occInitial.legendVisible,
@@ -315,7 +315,7 @@ try {
     paintWorksAfterStop: paintAfterStop.activeMode === 'paint' && paintAfterStop.profileNonzero > 0,
     escClosesLabCleanly: mainAfter.hasLab === false && mainAfter.errorText === '',
     mainResultUntouched: mainAfter.phase === 'done'
-      && mainAfter.tensors === 25
+      && mainAfter.tensors === 26
       && mainAfter.detCount === initial.detCount
       && mainAfter.imageName === initial.imageName,
   };

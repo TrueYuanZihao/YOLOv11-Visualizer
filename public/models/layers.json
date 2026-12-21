@@ -93,7 +93,8 @@
    "neck": "颈部 Neck",
    "head": "检测头 Head",
    "output": "输出"
-  }
+  },
+  "attentionTensor": "/model.10/m/m.0/attn/Softmax_output_0"
  },
  "layers": [
   {
@@ -295,7 +296,8 @@
     "unk__120"
    ],
    "desc": "YOLO11 新增的位置敏感注意力：按通道算注意力权重再回乘特征。",
-   "module": 10
+   "module": 10,
+   "attentionTensor": "/model.10/m/m.0/attn/Softmax_output_0"
   },
   {
    "id": "m11",

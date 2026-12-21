@@ -117,7 +117,7 @@ async function pickSample(id) {
     return next.activeSample === id
       && next.imageName === `${id}.jpg（示例）`
       && next.phase === 'done'
-      && next.tensors === 25
+      && next.tensors === 26
       && next.detCount > 0
       && !next.hasTracePanel
       && !next.hasSelectedDet
@@ -137,7 +137,7 @@ try {
     return state.activeSample === 'street'
       && state.imageName === 'street.jpg（示例）'
       && state.phase === 'done'
-      && state.tensors === 25
+      && state.tensors === 26
       && state.detCount > 0
       && !state.errorText
       ? state
@@ -237,7 +237,7 @@ try {
     return next.activeSample === 'custom'
       && next.imageName === 'bus.jpg'
       && next.phase === 'done'
-      && next.tensors === 25
+      && next.tensors === 26
       && next.detCount === expectedCounts.bus
       && !next.hasTracePanel
       && !next.hasSelectedDet
@@ -268,7 +268,7 @@ try {
   const checks = {
     initialStreet: initial.activeSample === 'street'
       && initial.imageName === 'street.jpg（示例）'
-      && initial.tensors === 25
+      && initial.tensors === 26
       && initial.detCount === expectedCounts.street,
     menuThreeCards: menuInfo.cards.length === 3
       && ['street', 'bus', 'zidane'].every((id) => !!cardsById[id]),
@@ -284,21 +284,21 @@ try {
     busActiveHighlight: busPick.activeInMenu === 'street',
     busSwitch: busState.activeSample === 'bus'
       && busState.imageName === 'bus.jpg（示例）'
-      && busState.tensors === 25
+      && busState.tensors === 26
       && busState.detCount === expectedCounts.bus
       && !busState.hasTracePanel
       && !busState.hasSelectedDet,
     zidaneActiveHighlight: zidanePick.activeInMenu === 'bus',
     zidaneSwitch: zidaneState.activeSample === 'zidane'
       && zidaneState.imageName === 'zidane.jpg（示例）'
-      && zidaneState.tensors === 25
+      && zidaneState.tensors === 26
       && zidaneState.detCount === expectedCounts.zidane
       && !zidaneState.hasTracePanel
       && !zidaneState.hasSelectedDet,
     streetActiveHighlight: streetPick.activeInMenu === 'zidane',
     streetSwitch: streetState.activeSample === 'street'
       && streetState.imageName === 'street.jpg（示例）'
-      && streetState.tensors === 25
+      && streetState.tensors === 26
       && streetState.detCount === expectedCounts.street
       && !streetState.hasTracePanel
       && !streetState.hasSelectedDet,

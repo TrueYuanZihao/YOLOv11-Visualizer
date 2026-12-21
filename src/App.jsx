@@ -30,6 +30,7 @@ import GuidedTour from './components/GuidedTour.jsx';
 import CausalTracePanel from './components/CausalTracePanel.jsx';
 import SamplePicker from './components/SamplePicker.jsx';
 import CounterfactualLab from './components/CounterfactualLab.jsx';
+import AttentionLab from './components/AttentionLab.jsx';
 import { concatBreakdown } from './model/relations.js';
 
 function loadImage(src) {
@@ -106,6 +107,7 @@ export default function App() {
   const [guideOpen, setGuideOpen] = useState(false);
   const [counterfactualOpen, setCounterfactualOpen] = useState(false);
   const [counterfactualSeed, setCounterfactualSeed] = useState(null);
+  const [attentionOpen, setAttentionOpen] = useState(false);
   const [guideDone, setGuideDone] = useState(() => {
     try { return window.localStorage.getItem('yolo11-guide-done') === '1'; } catch (err) { return false; }
   });
@@ -137,6 +139,16 @@ export default function App() {
 
   const index = useMemo(() => buildLayerIndex(layers), [layers]);
   indexRef.current = index;
+
+  const attentionName = useMemo(() => {
+    if (meta && meta.attentionTensor) return meta.attentionTensor;
+    const m10 = layers.find((layer) => layer.id === 'm10');
+    return m10 && m10.attentionTensor ? m10.attentionTensor : null;
+  }, [meta, layers]);
+  const attentionTensor = useMemo(
+    () => (result && attentionName && result.map ? result.map[attentionName] || null : null),
+    [result, attentionName],
+  );
 
   /* 层间关系浮层：seed 决定打开时停在 A/B 还是某条跳连上 */
   const openRelations = useCallback((seed) => {
@@ -238,7 +250,7 @@ export default function App() {
   /* 空格播放/暂停，← → 逐层（走到检测头后这两键继续一步一步走）；浮层打开或焦点在控件里时不抢键 */
   useEffect(() => {
     const onKey = (e) => {
-      if (counterfactualOpen || headOpen || structureOpen || relOpen || guideOpen) return;
+      if (attentionOpen || counterfactualOpen || headOpen || structureOpen || relOpen || guideOpen) return;
       const t = e.target;
       if (t && (t.tagName === 'INPUT' || t.tagName === 'SELECT' || t.tagName === 'TEXTAREA')) return;
       if (e.key === 'ArrowRight') { stepStage(1); e.preventDefault(); }
@@ -247,7 +259,7 @@ export default function App() {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [stepStage, toggleReplay, counterfactualOpen, headOpen, structureOpen, relOpen, guideOpen]);
+  }, [stepStage, toggleReplay, attentionOpen, counterfactualOpen, headOpen, structureOpen, relOpen, guideOpen]);
 
   /* 用回放过以后，左侧列表把已经走过的层标出来（走到检测头阶段时 27 层全亮） */
   const passedIds = useMemo(
@@ -260,6 +272,7 @@ export default function App() {
 
   const selectDetection = useCallback((det) => {
     if (!det) { setSelectedDetKey(null); return; }
+    setAttentionOpen(false);
     setSelectedDetKey(detectionKey(det));
     setView('2d');
     setHeadIdx(null);
@@ -269,9 +282,10 @@ export default function App() {
   }, []);
 
   const clearDetection = useCallback(() => setSelectedDetKey(null), []);
-  const openCausalGraph = useCallback(() => setStructureOpen(true), []);
+  const openCausalGraph = useCallback(() => { setAttentionOpen(false); setStructureOpen(true); }, []);
 
   const openCounterfactual = useCallback((seed = null) => {
+    setAttentionOpen(false);
     setStructureOpen(false);
     setHeadOpen(false);
     setRelOpen(false);
@@ -285,8 +299,22 @@ export default function App() {
     setCounterfactualSeed(null);
   }, []);
 
+  const openAttention = useCallback(() => {
+    if (!attentionTensor) return;
+    setStructureOpen(false);
+    setHeadOpen(false);
+    setRelOpen(false);
+    setCounterfactualOpen(false);
+    setCounterfactualSeed(null);
+    setReplay((r) => (r.playing ? { ...r, playing: false } : r));
+    setAttentionOpen(true);
+  }, [attentionTensor]);
+
+  const closeAttention = useCallback(() => setAttentionOpen(false), []);
+
   /* ---------- 新手引导 ---------- */
   const closeGuideOverlays = useCallback(() => {
+    setAttentionOpen(false);
     setHeadOpen(false);
     setStructureOpen(false);
     setRelOpen(false);
@@ -669,6 +697,7 @@ export default function App() {
     busyRef.current = false;
     setError(null);
     setSelectedDetKey(null);
+    setAttentionOpen(false);
     setCounterfactualOpen(false);
     setCounterfactualSeed(null);
     setHeadIdx(null);
@@ -754,10 +783,20 @@ export default function App() {
           >
             <span className="guide-mark">?</span>{guideDone ? '复习引导' : '新手引导'}
           </button>
-          <button type="button" className="btn accent" data-tour="head-open" disabled={!result} onClick={() => setHeadOpen(true)}>检测头解剖</button>
-          <button type="button" className="btn accent" data-tour="counterfactual-open" disabled={!result || !pre} onClick={() => openCounterfactual()}>反事实实验</button>
-          <button type="button" className="btn accent" data-tour="relations-open" disabled={!result || !graph} onClick={() => openRelations(null)}>层间关系</button>
-          <button type="button" className="btn accent" data-tour="structure-open" disabled={!graph} onClick={() => setStructureOpen(true)}>网络结构图</button>
+          <div className="topbar-group" role="group" aria-label="剖析工具">
+            <button type="button" className="btn accent" data-tour="head-open" disabled={!result} onClick={() => setHeadOpen(true)}>检测头解剖</button>
+            <button type="button" className="btn accent" data-tour="counterfactual-open" disabled={!result || !pre} onClick={() => openCounterfactual()}>反事实实验</button>
+            <button
+              type="button"
+              className="btn accent"
+              data-tour="attention-open"
+              disabled={!attentionTensor}
+              onClick={openAttention}
+              title="查看 m10 C2PSA 真实自注意力权重"
+            >C2PSA注意</button>
+            <button type="button" className="btn accent" data-tour="relations-open" disabled={!result || !graph} onClick={() => openRelations(null)}>层间关系</button>
+            <button type="button" className="btn accent" data-tour="structure-open" disabled={!graph} onClick={() => setStructureOpen(true)}>网络结构图</button>
+          </div>
           <span
             className="pill topbar-image"
             data-tour="image-name"
@@ -824,6 +863,7 @@ export default function App() {
           onClearTrace={clearDetection}
           onOpenCausalGraph={openCausalGraph}
           onOpenCounterfactual={openTraceOcclusion}
+          onOpenAttention={attentionTensor ? openAttention : null}
         />
 
         <aside className="col-right" data-tour="right-rail">
@@ -933,6 +973,18 @@ export default function App() {
           seed={counterfactualSeed}
           runCounterfactual={runCounterfactual}
           onClose={closeCounterfactual}
+        />
+      ) : null}
+
+      {attentionOpen && result && attentionTensor ? (
+        <AttentionLab
+          attentionTensor={attentionTensor}
+          attentionName={attentionName || ''}
+          baseCanvas={pre ? pre.inputCanvas : null}
+          dets={dets}
+          imgsz={imgsz}
+          sceneName={imageName}
+          onClose={closeAttention}
         />
       ) : null}
 

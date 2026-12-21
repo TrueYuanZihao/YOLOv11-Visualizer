@@ -151,7 +151,7 @@ try {
 
   const initial = await waitFor(async () => {
     const state = await readMain();
-    return state.phase === 'done' && state.tensors === 25 && state.detCount > 0 ? state : false;
+    return state.phase === 'done' && state.tensors === 26 && state.detCount > 0 ? state : false;
   }, 'initial street forward', 120000);
 
   await page.click('[data-tour="counterfactual-open"]');
@@ -262,7 +262,7 @@ try {
   const expectedNote = '这是修改输入像素后的真实前向干预实验，同层特征差值是同一网络同一层的逐点激活变化，不是反向传播梯度或注意力权重。';
 
   const checks = {
-    initialStreetDone: initial.phase === 'done' && initial.tensors === 25 && initial.detCount > 0,
+    initialStreetDone: initial.phase === 'done' && initial.tensors === 26 && initial.detCount > 0,
     topbar1280NoOverflow: initial.topbar.scrollWidth <= initial.topbar.clientWidth,
     topbarSingleRow: initial.topbar.height <= 64,
     labOpens: !!labInitial && labInitial.modeCount === 2,
@@ -284,7 +284,7 @@ try {
     clearKeepsBaselineBoxes: clearedAllKept,
     escClosesLab: mainAfter.hasLab === false,
     mainResultUntouched: mainAfter.phase === 'done'
-      && mainAfter.tensors === 25
+      && mainAfter.tensors === 26
       && mainAfter.detCount === initial.detCount
       && mainAfter.imageName === initial.imageName
       && !mainAfter.errorText,
