@@ -30,6 +30,7 @@ import GuidedTour from './components/GuidedTour.jsx';
 import CausalTracePanel from './components/CausalTracePanel.jsx';
 import SamplePicker from './components/SamplePicker.jsx';
 import ModelPicker from './components/ModelPicker.jsx';
+import LandingPage from './components/LandingPage.jsx';
 import CounterfactualLab from './components/CounterfactualLab.jsx';
 import AttentionLab from './components/AttentionLab.jsx';
 import ChallengeDrawer from './components/ChallengeDrawer.jsx';
@@ -113,6 +114,10 @@ export default function App() {
   const [catalog, setCatalog] = useState({ defaultModel: 'yolo11n', models: [] });
   const [activeModelId, setActiveModelId] = useState(null);
   const [modelLoading, setModelLoading] = useState(true);
+  const [showLanding, setShowLanding] = useState(false);
+  const [catalogLoading, setCatalogLoading] = useState(true);
+  const [catalogError, setCatalogError] = useState(null);
+  const [bootNonce, setBootNonce] = useState(0);
   const [structureOpen, setStructureOpen] = useState(false);
   const [headOpen, setHeadOpen] = useState(false);
   const [headInspect, setHeadInspect] = useState(null);
@@ -158,14 +163,18 @@ export default function App() {
   const busyRef = useRef(false);
   const abortRef = useRef(null);
   const imageReqRef = useRef(0);
+  const imageElRef = useRef(null);
+  const imagePromiseRef = useRef(null);
   const fileRef = useRef(null);
   const switchModelRef = useRef(null);
+  const pendingGuideRef = useRef(false);
   const pendingAttentionOpenRef = useRef(false);
   const challengeToastTimerRef = useRef(null);
   const justPassedTimerRef = useRef(null);
 
   const index = useMemo(() => buildLayerIndex(layers), [layers]);
   indexRef.current = index;
+  imageElRef.current = imageEl;
   const arch = useMemo(() => normalizeArch(meta, layers, graph), [meta, layers, graph]);
 
   const attentionName = useMemo(() => arch.attentionTensor || null, [arch.attentionTensor]);
@@ -424,25 +433,77 @@ export default function App() {
 
   const imgsz = meta ? meta.imgsz : 320;
 
-  /* ---------- 启动：模型目录 -> 结构 -> 模型 -> 样例图 ---------- */
+  /* ---------- URL 深链同步与启动页按需示例图 ---------- */
+  const syncModelUrl = useCallback((modelId) => {
+    try {
+      const url = new URL(window.location.href);
+      if (modelId) url.searchParams.set('model', modelId);
+      else url.searchParams.delete('model');
+      const next = (url.pathname || '/') + (url.search || '') + (url.hash || '');
+      window.history.replaceState(null, '', next);
+    } catch (err) { /* noop */ }
+  }, []);
+
+  const ensureDefaultImage = useCallback(async () => {
+    if (imageElRef.current) return imageElRef.current;
+    if (!imagePromiseRef.current) {
+      const bootSample = getSampleById(DEFAULT_SAMPLE_ID) || SAMPLES[0];
+      const pending = loadImage(sampleUrl(bootSample)).then((img) => {
+        imageElRef.current = img;
+        setActiveSampleId(bootSample.id);
+        setImageName(bootSample.file + '（示例）');
+        setImageEl(img);
+        return img;
+      }).catch((err) => {
+        imagePromiseRef.current = null;
+        throw err;
+      });
+      imagePromiseRef.current = pending;
+    }
+    return imagePromiseRef.current;
+  }, []);
+
+  const retryCatalog = useCallback(() => {
+    setCatalogError(null);
+    setCatalogLoading(true);
+    setBootNonce((n) => n + 1);
+  }, []);
+
+  /* ---------- 启动：先读取 models.json；?model= 合法则直达，否则停留启动概览页 ---------- */
   useEffect(() => {
     let alive = true;
+    let catalogReady = false;
     (async () => {
+      setCatalogLoading(true);
+      setCatalogError(null);
       try {
         setStatus({ phase: 'meta', text: '读取模型目录 models.json …' });
         const cat = await loadModelCatalog();
         if (!alive) return;
+        catalogReady = true;
         setCatalog(cat);
-        const bootSpec = cat.models.find((item) => item.id === cat.defaultModel) || cat.models[0] || null;
-        setActiveModelId(bootSpec ? bootSpec.id : (cat.defaultModel || 'yolo11n'));
+        setCatalogLoading(false);
+
+        const requested = new URLSearchParams(window.location.search).get('model');
+        const spec = requested ? cat.models.find((item) => item.id === requested) : null;
+        if (!spec) {
+          setShowLanding(true);
+          setModelLoading(false);
+          setStatus({ phase: 'landing', text: '选择一代 YOLO 模型进入实验台' });
+          if (requested) syncModelUrl(null);
+          return;
+        }
+
+        setShowLanding(false);
+        setActiveModelId(spec.id);
         setStatus({ phase: 'meta', text: '读取模型结构 layers.json …' });
-        const data = await loadLayers(bootSpec);
+        const data = await loadLayers(spec);
         if (!alive) return;
         setMeta(data.meta);
         setLayers(data.layers);
         let g = null;
         try {
-          g = await loadGraph(bootSpec);
+          g = await loadGraph(spec);
           if (alive && g) setGraph(g);
         } catch (gErr) {
           console.warn('[boot] graph.json 缺失，结构图不可用：', gErr.message);
@@ -452,10 +513,10 @@ export default function App() {
         setSelIdRaw((prev) => (data.layers.some((layer) => layer.id === prev) ? prev : bootArch.defaultLayerId));
         setStatus({
           phase: 'model',
-          text: '加载 ' + (bootSpec ? bootSpec.name : 'YOLO11n') + ' ONNX 并初始化 wasm 后端 …',
+          text: '加载 ' + spec.name + ' ONNX 并初始化 wasm 后端 …',
         });
         const sess = await createSession({
-          modelUrl: modelUrlOf(bootSpec),
+          modelUrl: modelUrlOf(spec),
           wasmPaths: ORT_WASM_BASE(),
           numThreads: Math.min(4, navigator.hardwareConcurrency || 1),
         });
@@ -466,6 +527,8 @@ export default function App() {
         const bootSample = getSampleById(DEFAULT_SAMPLE_ID) || SAMPLES[0];
         const img = await loadImage(sampleUrl(bootSample));
         if (!alive) return;
+        imageElRef.current = img;
+        imagePromiseRef.current = Promise.resolve(img);
         setActiveSampleId(bootSample.id);
         setImageName(bootSample.file + '（示例）');
         setImageEl(img);
@@ -473,13 +536,16 @@ export default function App() {
         setStatus({ phase: 'ready', text: '模型与图片就绪' });
       } catch (err) {
         if (!alive) return;
+        const message = err.message || String(err);
+        setCatalogLoading(false);
         setModelLoading(false);
-        setError(err.message || String(err));
-        setStatus({ phase: 'error', text: err.message || String(err) });
+        setError(message);
+        setStatus({ phase: 'error', text: message });
+        if (!catalogReady) setCatalogError(message);
       }
     })();
     return () => { alive = false; };
-  }, []);
+  }, [bootNonce, syncModelUrl]);
   /* ---------- 预处理 ---------- */
   useEffect(() => {
     if (!imageEl || !meta) return;
@@ -536,7 +602,8 @@ export default function App() {
     if (!modelId) return Promise.resolve();
     const spec = catalog.models.find((item) => item.id === modelId);
     if (!spec) return Promise.resolve();
-    if (modelId === activeModelId && !modelLoading && sessionRef.current) return Promise.resolve();
+    syncModelUrl(modelId);
+    if (modelId === activeModelId && !modelLoading && sessionRef.current && result) return Promise.resolve();
 
     const seq = ++modelReqRef.current;
     sessionRef.current = null;
@@ -603,6 +670,7 @@ export default function App() {
       } catch (err) {
         if (seq !== modelReqRef.current) return;
         sessionRef.current = null;
+        pendingGuideRef.current = false;
         setError(err.message || String(err));
         setStatus({ phase: 'error', text: err.message || String(err) });
         setModelLoading(false);
@@ -611,9 +679,88 @@ export default function App() {
     const pending = switchChainRef.current.then(task, task);
     switchChainRef.current = pending.then(() => undefined, () => undefined);
     return pending;
-  }, [catalog.models, activeModelId, modelLoading, closeGuideOverlays]);
+  }, [catalog.models, activeModelId, modelLoading, closeGuideOverlays, result, syncModelUrl]);
 
   switchModelRef.current = switchModel;
+
+  /* ---------- 启动概览页 -> 按需加载实验台 ---------- */
+  const enterWorkbench = useCallback(async (modelId, { startGuide = false } = {}) => {
+    const spec = catalog.models.find((item) => item.id === modelId);
+    if (!spec) return;
+    pendingGuideRef.current = !!startGuide;
+    if (startGuide) {
+      setGuideOpen(false);
+      setChallengeOpen(false);
+      setChallengeToast(null);
+    }
+    setCatalogError(null);
+    setShowLanding(false);
+    syncModelUrl(modelId);
+    try {
+      await ensureDefaultImage();
+      if (activeModelId === modelId && sessionRef.current) {
+        setModelLoading(false);
+        if (result) return;
+        if (preRef.current) {
+          runInference();
+          return;
+        }
+      }
+      await switchModelRef.current(modelId);
+    } catch (err) {
+      pendingGuideRef.current = false;
+      setModelLoading(false);
+      setError(err.message || String(err));
+      setStatus({ phase: 'error', text: err.message || String(err) });
+    }
+  }, [catalog.models, activeModelId, result, ensureDefaultImage, syncModelUrl, runInference]);
+
+  /* ---------- 实验台 -> 返回启动概览页（保留已加载模型结果，便于无损恢复） ---------- */
+  const returnToLanding = useCallback(() => {
+    modelReqRef.current += 1;
+    if (modelLoading) {
+      sessionRef.current = null;
+      setModelLoading(false);
+    }
+    runIdRef.current += 1;
+    if (abortRef.current) abortRef.current.abort();
+    abortRef.current = null;
+    busyRef.current = false;
+    pendingGuideRef.current = false;
+    setGuideOpen(false);
+    closeGuideOverlays();
+    setChallengeOpen(false);
+    setChallengeToast(null);
+    setJustPassedId(null);
+    setHeadInspect(null);
+    setCounterfactualExperiment(null);
+    setReplay((r) => (r.playing ? { ...r, playing: false } : r));
+    setError(null);
+    setStatus((prev) => {
+      if (prev.phase === 'done') return prev;
+      if (result) return { phase: 'done', text: '前向完成 · 结果已保留' };
+      if (sessionRef.current) return { phase: 'ready', text: '模型与图片就绪' };
+      return { phase: 'landing', text: '选择一代 YOLO 模型进入实验台' };
+    });
+    syncModelUrl(null);
+    setShowLanding(true);
+  }, [modelLoading, closeGuideOverlays, result, syncModelUrl]);
+
+  /* ---------- 首次使用入口：进入 YOLO11n 并等待真实前向完成后自动开启引导 ---------- */
+  useEffect(() => {
+    if (!pendingGuideRef.current) return;
+    if (showLanding || guideOpen || modelLoading || !result) return;
+    if (activeModelId !== 'yolo11n') return;
+    pendingGuideRef.current = false;
+    setChallengeOpen(false);
+    setChallengeToast(null);
+    setSelectedDetKey(null);
+    setView('2d');
+    setHeadIdx(null);
+    setSelIdRaw(arch.defaultLayerId || 'm3');
+    setReplay((r) => ({ ...r, playing: false }));
+    setGuideOpen(true);
+  }, [showLanding, guideOpen, modelLoading, result, activeModelId, arch.defaultLayerId]);
 
   /* ---------- 反事实实验台专用真实前向：不改写主工作台 result ---------- */
   const runCounterfactual = useCallback(async (canvas, signal, fetches) => {
@@ -1087,6 +1234,19 @@ export default function App() {
     setViz((v) => ({ ...v, channel: c, mapMode: 'channel' }));
   }, []);
 
+  if (showLanding || (catalogLoading && !catalog.models.length) || (catalogError && !catalog.models.length)) {
+    return (
+      <LandingPage
+        models={catalog.models}
+        defaultModel={catalog.defaultModel}
+        loading={catalogLoading}
+        error={catalogError}
+        onRetry={retryCatalog}
+        onEnter={enterWorkbench}
+      />
+    );
+  }
+
   return (
     <div
       className="app"
@@ -1102,6 +1262,7 @@ export default function App() {
             activeModelId={activeModelId}
             loading={modelLoading}
             onSelect={switchModel}
+            onReturnLanding={returnToLanding}
           />
           <div>
             <h1>{arch.name} 特征激活工作坊</h1>

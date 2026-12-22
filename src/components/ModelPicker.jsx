@@ -16,7 +16,13 @@ function capabilityBadges(spec) {
   ];
 }
 
-export default function ModelPicker({ models = [], activeModelId, loading = false, onSelect }) {
+export default function ModelPicker({
+  models = [],
+  activeModelId,
+  loading = false,
+  onSelect,
+  onReturnLanding,
+}) {
   const [open, setOpen] = useState(false);
   const rootRef = useRef(null);
   const triggerRef = useRef(null);
@@ -116,6 +122,20 @@ export default function ModelPicker({ models = [], activeModelId, loading = fals
             })}
           </div>
           <div className="model-foot">切换模型时保留当前输入图并自动执行真实前向推理</div>
+          {onReturnLanding ? (
+            <button
+              type="button"
+              className="model-return"
+              data-return-landing
+              role="menuitem"
+              onClick={() => {
+                setOpen(false);
+                onReturnLanding();
+              }}
+            >
+              <span aria-hidden="true">←</span> 返回启动概览页
+            </button>
+          ) : null}
         </div>
       ) : null}
     </div>
