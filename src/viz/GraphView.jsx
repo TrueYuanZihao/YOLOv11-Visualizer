@@ -20,7 +20,13 @@ function arrowFor({ isHot, isCold, isFocus, kind, isTrace }) {
   return 'url(#gv-arrow)';
 }
 
-export default function GraphView({ graph, selectedId, onSelect, layoutKey, mode = 'arch', causalTrace = null }) {
+function badgeWidth(text, size = 8.5) {
+  let units = 0;
+  for (const ch of String(text)) units += ch.charCodeAt(0) > 255 ? 1 : 0.6;
+  return Math.max(24, Math.ceil(units * size) + 12);
+}
+
+export default function GraphView({ graph, selectedId, onSelect, layoutKey, mode = 'arch', causalTrace = null, arch = null }) {
   const hostRef = useRef(null);
   const dragRef = useRef(null);
   const fittedRef = useRef(false);
@@ -34,6 +40,17 @@ export default function GraphView({ graph, selectedId, onSelect, layoutKey, mode
     const present = new Set(layout.nodes.map((n) => n.block));
     return order.filter((b) => present.has(b));
   }, [layout]);
+  const hasC2psa = useMemo(() => layout.nodes.some((n) => n.block === 'C2PSA'), [layout]);
+  const isEnd2end = !!(arch && arch.end2end);
+  const hasAttention = !!(arch && (arch.attentionLayerId || arch.attentionTensor)) || hasC2psa;
+  const evoKind = !arch || !layout.arch ? null : (isEnd2end ? 'yolo26' : (hasAttention ? 'yolo11' : 'yolov8'));
+  const evoRef = useMemo(() => {
+    if (evoKind !== 'yolov8') return null;
+    const p5 = layout.bands.find((b) => b.key === 'p5');
+    const fpn = layout.lanes.find((l) => l.key === 'fpn');
+    if (!p5 || !fpn) return null;
+    return { x: fpn.x + 8, y: p5.y + 14, w: fpn.w - 16, h: 28 };
+  }, [evoKind, layout]);
   const [offsets, setOffsets] = useState({});
   const [view, setView] = useState({ x: 0, y: 0, k: 0.75 });
   const [hoverId, setHoverId] = useState(null);
@@ -49,6 +66,33 @@ export default function GraphView({ graph, selectedId, onSelect, layoutKey, mode
     return o ? { ...n, x: n.x + o.dx, y: n.y + o.dy } : n;
   }), [layout, offsets]);
   const byId = useMemo(() => new Map(nodes.map((n) => [n.id, n])), [nodes]);
+
+  const evoBadges = useMemo(() => {
+    if (!evoKind) return [];
+    const list = [];
+    const head = nodes.find((n) => n.id === (arch && arch.headId)) || nodes.find((n) => n.block === 'Detect');
+    const output = nodes.find((n) => n.id === 'output') || nodes.find((n) => n.block === 'Output');
+    if (evoKind === 'yolov8') {
+      if (head) list.push({ key: 'v8-head', node: head, text: 'v8 · DFL+NMS', tone: 'v8', anchor: 'tr' });
+    } else if (evoKind === 'yolo11') {
+      const attn = nodes.find((n) => n.id === (arch && arch.attentionLayerId)) || nodes.find((n) => n.block === 'C2PSA');
+      if (attn) list.push({ key: 'v11-attn', node: attn, text: '11 新增', tone: 'attn', anchor: 'tr' });
+    } else {
+      if (head) {
+        list.push({ key: 'v26-head', node: head, text: '26 NMS-Free', tone: 'nms', anchor: 'tr' });
+        list.push({ key: 'v26-nodfl', node: head, text: '无DFL', tone: 'nms-sub', anchor: 'br' });
+      }
+      if (output) {
+        const shape = String(output.shape || '300×6').replace(/\s+/g, '');
+        list.push({ key: 'v26-topk', node: output, text: 'TopK ' + shape, tone: 'topk', anchor: 'tr' });
+      }
+      for (const id of ['m9', 'm22']) {
+        const target = nodes.find((n) => n.id === id);
+        if (target) list.push({ key: 'v26-imp-' + id, node: target, text: '26 改进', tone: 'imp', anchor: 'tr' });
+      }
+    }
+    return list;
+  }, [evoKind, nodes, arch]);
 
   const edges = useMemo(() => layout.edges.map((e) => {
     const a = byId.get(e.from);
@@ -230,6 +274,12 @@ export default function GraphView({ graph, selectedId, onSelect, layoutKey, mode
                   <text className="gv-lanesub" x={l.x + l.w / 2} y={l.y - 11} textAnchor="middle">{l.sub}</text>
                 </g>
               ))}
+              {evoRef ? (
+                <g className="gv-evo-ref" data-evo-ref="no-c2psa">
+                  <rect x={evoRef.x} y={evoRef.y} width={evoRef.w} height={evoRef.h} rx={7} />
+                  <text x={evoRef.x + evoRef.w / 2} y={evoRef.y + 17.5} textAnchor="middle">无 C2PSA（v11 新增）</text>
+                </g>
+              ) : null}
             </g>
           ) : ROW_LABELS.slice(0, layout.rowCount).map((label, r) => (
             <g key={'row' + r}>
@@ -293,6 +343,8 @@ export default function GraphView({ graph, selectedId, onSelect, layoutKey, mode
                 + (!isSel && isHotNode ? ' is-hot' : '')
                 + (selectedId && !isSel && !isHotNode ? ' is-dim' : '');
             }
+            if (evoKind === 'yolo11' && arch && arch.attentionLayerId === n.id) cls += ' is-evo-attn';
+            if (evoKind === 'yolo26' && arch && arch.headId === n.id) cls += ' is-evo-nms';
             const lv = levelTag(n.stride);
             return (
               <g
@@ -316,6 +368,24 @@ export default function GraphView({ graph, selectedId, onSelect, layoutKey, mode
                 ) : null}
                 {lv ? <text className="gv-level" x={n.w - 8} y={38} textAnchor="end">{lv}/s{n.stride}</text> : null}
                 {!detail ? <text className="gv-id-mini" x={n.w / 2} y={n.h / 2 + 4} textAnchor="middle">{n.id.replace(/^m/, '')}</text> : null}
+              </g>
+            );
+          })}
+
+          {/* 代际演进微标 */}
+          {evoBadges.map((b) => {
+            const w = badgeWidth(b.text);
+            const x = b.node.x + b.node.w - w + 4;
+            const y = b.anchor === 'br' ? b.node.y + b.node.h - 6 : b.node.y - 8;
+            return (
+              <g
+                key={b.key}
+                className={'gv-evo-badge is-' + b.tone}
+                data-evo-badge={b.key}
+                transform={'translate(' + x + ',' + y + ')'}
+              >
+                <rect width={w} height={14} rx={7} />
+                <text x={w / 2} y={10} textAnchor="middle">{b.text}</text>
               </g>
             );
           })}

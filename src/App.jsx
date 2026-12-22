@@ -532,7 +532,7 @@ export default function App() {
   useEffect(() => { if (pre && sessionRef.current) runInference(); }, [pre, runInference]);
 
   /* ---------- 切换三代模型：释放旧会话 -> 加载新结构 -> 保留同图并自动前向 ---------- */
-  const switchModel = useCallback((modelId) => {
+  const switchModel = useCallback((modelId, opts = {}) => {
     if (!modelId) return Promise.resolve();
     const spec = catalog.models.find((item) => item.id === modelId);
     if (!spec) return Promise.resolve();
@@ -545,7 +545,16 @@ export default function App() {
     abortRef.current = null;
     busyRef.current = false;
 
-    closeGuideOverlays();
+    if (opts.keepStructure) {
+      setAttentionOpen(false);
+      setHeadOpen(false);
+      setRelOpen(false);
+      setCounterfactualOpen(false);
+      setCounterfactualSeed(null);
+      setStructureOpen(true);
+    } else {
+      closeGuideOverlays();
+    }
     setHeadInspect(null);
     setSelectedDetKey(null);
     setHeadIdx(null);
@@ -1081,6 +1090,7 @@ export default function App() {
   return (
     <div
       className="app"
+      data-model-id={activeModelId || ''}
       data-active-sample={activeSampleId || 'custom'}
       onDragOver={(e) => e.preventDefault()}
       onDrop={onDrop}
@@ -1169,6 +1179,7 @@ export default function App() {
       <main className="layout">
         <aside className="col-left">
           <PipelineList
+            arch={arch}
             layers={layers} selectedId={selId} onSelect={setSelId}
             shapes={shapes} stats={stats} rmsMax={rmsMax}
             incoming={incoming} onOpenGraph={graph ? () => setStructureOpen(true) : null}
@@ -1238,6 +1249,7 @@ export default function App() {
             onResetView={() => setResetSignal((s) => s + 1)}
           />
           <DetectionList
+            end2end={arch.end2end}
             dets={dets} hist={detHist} imgsz={imgsz}
             selectedKey={selectedDetKey} onSelect={selectDetection}
           />
@@ -1280,6 +1292,10 @@ export default function App() {
         <StructureOverlay
           graph={graph}
           arch={arch}
+          models={catalog.models}
+          activeModelId={activeModelId}
+          modelLoading={modelLoading}
+          onSwitchModel={(id) => switchModel(id, { keepStructure: true })}
           meta={{ ...graph.meta, ...(meta || {}) }}
           selectedId={selId}
           onSelect={setSelId}

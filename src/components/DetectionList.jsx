@@ -1,14 +1,23 @@
 /* 检测结果面板：类别分布 + 框列表 */
 import { detectionKey } from '../model/causalTrace.js';
 
-export default function DetectionList({ dets, hist, imgsz, onHover, selectedKey, onSelect }) {
+export default function DetectionList({ dets, hist, imgsz, end2end = false, onHover, selectedKey, onSelect }) {
   return (
     <div className="panel" data-tour="detection-list">
       <div className="panel-title">
         检测结果
+        <span
+          className={'tag det-paradigm' + (end2end ? ' is-e2e' : '')}
+          data-det-paradigm={end2end ? 'nms-free' : 'nms'}
+        >{end2end ? 'NMS-Free 直出' : 'NMS 去重'}</span>
         <span className="tag">{dets.length} 个框</span>
         <span className="tag">点击框可回溯</span>
       </div>
+      {end2end ? (
+        <p className="det-e2e-hint" data-det-e2e-hint>
+          One-to-One 端到端直出（未执行 NMS，保留全部过阈值查询），低阈值下可能同时出现重叠框。
+        </p>
+      ) : null}
       {dets.length === 0 ? (
         <p className="panel-desc">当前阈值下没有检出目标。可调低右侧「置信度阈值」再看看。</p>
       ) : (

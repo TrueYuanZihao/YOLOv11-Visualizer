@@ -71,6 +71,7 @@ export default function ModelPicker({ models = [], activeModelId, loading = fals
         title={loading ? '正在切换模型并初始化推理会话…' : '切换 YOLO 架构（保留当前输入图并自动重新推理）'}
         onClick={() => setOpen((value) => !value)}
       >
+        <span className="model-trigger-dot" aria-hidden="true" />
         <span className="model-trigger-name">{loading ? '切换中…' : activeLabel}</span>
         <span className="model-caret" aria-hidden="true">▾</span>
       </button>

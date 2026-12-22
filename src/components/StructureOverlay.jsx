@@ -12,10 +12,24 @@ function fmt(v) {
   return v.toFixed(3);
 }
 
+function evolutionLine(arch, meta) {
+  if (!arch) return '';
+  const modules = meta && meta.modules != null ? meta.modules : '—';
+  const nodes = meta && meta.onnxNodes != null ? meta.onnxNodes : '—';
+  if (arch.end2end) {
+    return (arch.year || '2026') + ' 范式跃迁 · 算子增至 ' + nodes + ' · 移除 DFL · One-to-One 端到端 NMS-Free 直出';
+  }
+  if (arch.attentionLayerId) {
+    return (arch.year || '2024') + ' 升级 · ' + (arch.backboneBlock || 'C3k2') + ' 替换 C2f · 骨干新增 ' + arch.attentionLayerId + ' C2PSA 自注意力 · ' + modules + ' 模块';
+  }
+  return (arch.year || '2023') + ' 基线 · ' + (arch.backboneBlock || 'C2f') + ' 积木 · 无 C2PSA 注意力 · ' + modules + ' 模块';
+}
+
 export default function StructureOverlay({
   graph, meta, arch, selectedId, onSelect, onClose, previewUrl, stats, onGoToLayer,
   previewSource, onPreviewSource, graphMode, onGraphMode,
   onDissect, causalTrace, inputCanvas, onOpenCounterfactual,
+  models = [], activeModelId, modelLoading = false, onSwitchModel,
 }) {
   useEffect(() => {
     const onKey = (e) => { if (e.key === 'Escape') onClose(); };
@@ -51,24 +65,27 @@ export default function StructureOverlay({
   return (
     <div className="so">
       <header className="so-head">
-        <div className="so-title">
-          <h2>{arch ? arch.name : 'YOLO11'} 网络结构图</h2>
-          {arch ? <span className="pill">{arch.backboneBlock}</span> : null}
-          {arch ? <span className="pill">{arch.attentionLayerId ? '含 C2PSA' : '无自注意力'}</span> : null}
-          {arch ? (
-            <span className={'pill' + (arch.end2end ? ' ok' : '')}>
-              {arch.end2end ? 'NMS-Free' : 'DFL + NMS'}
+        <div className="so-titlewrap">
+          <div className="so-title">
+            <h2>{arch ? arch.name : 'YOLO11'} 网络结构图</h2>
+            {arch ? <span className="pill">{arch.backboneBlock}</span> : null}
+            {arch ? <span className="pill">{arch.attentionLayerId ? '含 C2PSA' : '无自注意力'}</span> : null}
+            {arch ? (
+              <span className={'pill' + (arch.end2end ? ' ok' : '')}>
+                {arch.end2end ? 'NMS-Free' : 'DFL + NMS'}
+              </span>
+            ) : null}
+            <span className="pill">
+              {meta.onnxNodes || '—'} 个算子 · {meta.modules || '—'} 个模块 · {graph.edges.length} 条连边
             </span>
-          ) : null}
-          <span className="pill">
-            {meta.onnxNodes || '—'} 个算子 · {meta.modules || '—'} 个模块 · {graph.edges.length} 条连边
-          </span>
-          <span className="pill ok">连边由 ONNX 计算图自动提取</span>
-          {causalTrace ? (
-            <span className="pill trace">
-              因果回溯 · {causalTrace.detection.className} · {causalTrace.sourceScale}
-            </span>
-          ) : null}
+            <span className="pill ok">连边由 ONNX 计算图自动提取</span>
+            {causalTrace ? (
+              <span className="pill trace">
+                因果回溯 · {causalTrace.detection.className} · {causalTrace.sourceScale}
+              </span>
+            ) : null}
+          </div>
+          {arch ? <div className="so-evo" data-so-evo>{evolutionLine(arch, meta)}</div> : null}
         </div>
         <div className="so-head-right">
           <div className="so-modes">
@@ -81,6 +98,31 @@ export default function StructureOverlay({
               >{label}</button>
             ))}
           </div>
+          {models.length ? (
+            <div
+              className="so-modelquick"
+              data-so-model-bar
+              data-so-model-loading={modelLoading ? 'true' : 'false'}
+              role="group"
+              aria-label="原地切换 YOLO 代际对比架构"
+            >
+              {models.map((item) => {
+                const on = item.id === activeModelId;
+                return (
+                  <button
+                    type="button"
+                    key={item.id}
+                    className={'so-qbtn' + (on ? ' is-on' : '')}
+                    data-so-model={item.id}
+                    aria-pressed={on}
+                    disabled={modelLoading}
+                    title={'原地切换到 ' + (item.name || item.id) + '，保持结构图打开'}
+                    onClick={() => { if (!on && onSwitchModel) onSwitchModel(item.id); }}
+                  >{item.shortName || item.id}</button>
+                );
+              })}
+            </div>
+          ) : null}
           <span className="so-hint">拖背景平移 · 滚轮缩放 · 拖节点摆位 · 点节点选中</span>
           <button type="button" className="btn" onClick={onClose}>关闭 (Esc)</button>
         </div>
@@ -89,7 +131,7 @@ export default function StructureOverlay({
       <div className="so-body">
         <GraphView
           graph={graph} selectedId={selectedId} onSelect={onSelect}
-          mode={graphMode} causalTrace={causalTrace}
+          mode={graphMode} causalTrace={causalTrace} arch={arch}
         />
 
         <aside className="so-detail">
