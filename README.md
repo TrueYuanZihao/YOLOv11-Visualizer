@@ -1,12 +1,28 @@
-# YOLO11 特征激活可视化工作坊
+# YOLO 架构演进与特征激活可视化工作坊
 
-Git提交日志：docs\submission\GIT_COMMIT_HISTORY.md
+> 传智杯 AI 创新应用挑战赛 · 全国总决赛作品（AI 驱动的高交互教育与可视化赛道 · v2.0）  
+> 仓库名沿用：`YOLOv11-Visualizer`（从省赛单模型 v1.0 全面演进为 `YOLOv8n → YOLO11n → YOLO26n` 三代跨架构可解释实验台）
 
-Prompt历史快照：docs\submission\AI_PROMPT_HISTORY.md
+- Git 提交日志：[`docs/submission/GIT_COMMIT_HISTORY.md`](docs/submission/GIT_COMMIT_HISTORY.md)（28 次真实细粒度提交）
+- Prompt 历史快照：[`docs/submission/AI_PROMPT_HISTORY.md`](docs/submission/AI_PROMPT_HISTORY.md)（含 5 条完整协同链）
+- 技术文档 PDF：[`docs/submission/pdf/YOLO-Architecture-Lab-Technical-Report.pdf`](docs/submission/pdf/YOLO-Architecture-Lab-Technical-Report.pdf)
+- 演示视频脚本：[`docs/submission/DEMO_VIDEO_SCRIPT.md`](docs/submission/DEMO_VIDEO_SCRIPT.md)
+- 技术栈：**Vite 8 + React 19 + Three.js + Canvas / SVG + onnxruntime-web（WASM Worker）**
 
-技术文档：docs\submission\pdf\YOLO11-Visualizer-Technical-Report.pdf
+---
 
-技术栈：**Vite + React 19 + Three.js + onnxruntime-web（WASM）**。
+## 核心亮点一览（v2.0 国赛版）
+
+在纯浏览器本地加载 **YOLOv8n（2023）/ YOLO11n（2024）/ YOLO26n（2026）** 真实预训练 ONNX 权重，零后端、零 API Key，将一次真实前向传播拆解为**可观察、可对比、可干预、可证伪、可自动判题**的深度学习工作坊：
+
+| 维度 | YOLOv8n（2023 基线） | YOLO11n（2024 注意力升级） | YOLO26n（2026 端到端范式） |
+| --- | --- | --- | --- |
+| 主干积木 | `C2f` | `C3k2` | `C3k2`（改进 `SPPF`/`C3k2`） |
+| 末端自注意力 | 无 C2PSA | `m10 C2PSA`（2-Head · `10×10`） | `m10 C2PSA`（2-Head · `10×10`） |
+| 检测头范式 | 解耦头 · `DFL (reg_max=16) + NMS` | 解耦头 · `DFL (reg_max=16) + NMS` | **端到端 One-to-One · 无 DFL (`reg_max=1`) · NMS-Free** |
+| ONNX 算子 / 阶段 / 连边 | 448 算子 · 23 模块 · 26 节点 · 31 边（6 跳连） | 575 算子 · 24 模块 · 27 节点 · 32 边（6 跳连） | 708 算子 · 24 模块 · 27 节点 · 32 边（6 跳连） |
+| 导出前向张量数 | **24 个**（`output0 [1,84,2100]`） | **26 个**（含 C2PSA `[1,2,100,100]`） | **28 个**（`output0 [1,300,6]` + Raw `[1,84,2100]` + Gather 索引 `[1,300,1]`） |
+| ONNX 权重体积 | `12.71 MB` | `10.60 MB` | `9.81 MB` |
 
 ---
 
@@ -16,10 +32,10 @@ Prompt历史快照：docs\submission\AI_PROMPT_HISTORY.md
 
 | 项目 | 要求 |
 | --- | --- |
-| Node.js | **≥ 22.12.0**（Vite 8、Rolldown、puppeteer-core 要求；推荐 24.21.0） |
-| npm | 随 Node 安装（实测 11.19.0） |
-| 浏览器 | 支持 WebAssembly 的现代 Chromium / Firefox（推荐 Edge / Chrome） |
-| Python / GPU | **运行时不需要**；仅在重新导出 ONNX 时才需要 Python 3.12 |
+| Node.js | **≥ 22.12.0**（Vite 8、Rolldown、puppeteer-core 要求；实测 `24.21.0`） |
+| npm | 随 Node 安装（实测 `11.19.0`） |
+| 浏览器 | 支持 WebAssembly 的现代 Edge / Chrome / Firefox |
+| Python / GPU | **运行时完全不需要**；仅在重新导出三代 ONNX 时才需要 Python 3.12 |
 | 环境变量 / API Key | **不需要**，见 [`.env.example`](.env.example) |
 
 ### 复现步骤
@@ -27,16 +43,16 @@ Prompt历史快照：docs\submission\AI_PROMPT_HISTORY.md
 ```powershell
 git clone https://github.com/TrueYuanZihao/YOLOv11-Visualizer.git
 cd YOLOv11-Visualizer
-npm ci               # 按 lockfile 安装；postinstall 自动生成 public/ort
+npm ci               # 按 lockfile 安装；postinstall 自动同步 public/ort WASM
 npm run dev          # 浏览器打开 http://localhost:5173/
 ```
 
-请使用 `npm ci` 按锁文件安装；`npm install` 只用于主动修改依赖。项目通过 `.npmrc` 和 `tools/check-node.mjs` 强制检查 Node 版本。
-首次启动会自动加载示例图和模型，并执行一次真实前向，不需要登录、上传图片或填写密钥。
+- **默认入口 `/`**：先展示**三代 YOLO 架构演进启动概览页**（此时**零 `.onnx` 预加载**），可了解项目定位并按需选择进入 `YOLOv8n`、`YOLO11n` 或 `YOLO26n` 实验台，或点击右下角按钮直接进入 `YOLO11n` 并启动 13 步新手引导。
+- **URL 深链直达**：访问 `http://localhost:5173/?model=yolo11n`（或 `yolov8n` / `yolo26n`）可跳过启动页直达指定模型实验台，并自动加载示例图执行一次真实前向。
 
 ### 常见问题：`Cannot find native binding`
 
-这个错误通常不是源码问题，而是 Node.js 版本过低（例如 `22.11.0`），或切换 Node 后沿用了旧 `node_modules`，导致 Rolldown 的 Windows 原生绑定没有安装。请完整执行：
+若遇到 Rolldown 原生绑定缺失，通常是 Node.js 版本低于 `22.12.0` 或切换 Node 后沿用了旧 `node_modules`：
 
 ```powershell
 nvm install 24.21.0
@@ -47,374 +63,165 @@ npm ci
 npm run dev
 ```
 
-如果终端处于 Conda 的 `(base)` 环境，先运行 `conda deactivate`，再用 `where.exe node` 确认当前使用的是 nvm 安装的 Node，而不是 Conda 自带的旧版本。不要只执行 `npm install` 覆盖安装，也不要删除 `package-lock.json`。
+若终端处于 Conda `(base)` 环境，请先运行 `conda deactivate`，并用 `where.exe node` 确认指向 nvm 管理的 Node。
 
-### 时间表
+### 10 分钟评审体验路线
 
-| 时间 | 动作 | 成功标志 |
+| 时间 | 动作 | 可核验成功标志 |
 | --- | --- | --- |
-| 0–1 min | 检查 Node / npm | `node -v`、`npm -v` 正常输出 |
-| 1–4 min | `npm ci` | 依赖完成，`public/ort/` 中出现 WASM |
-| 4–5 min | `npm run dev` | 终端显示本地 URL |
-| 5–7 min | 打开页面等待推理 | 顶栏显示 `前向完成 · … ms · 拿到 25 个张量` |
-| 7–9 min | 点 `m12`、切 3D、打开结构图 | 热力图、27 节点、32 边、6 跳连可见 |
-| 9–10 min | 点检测框、打开新手引导 | 三尺度锚点、因果路径与 12 步引导可用 |
+| 0–1 min | 检查 Node / npm | `node -v` ≥ `22.12.0` |
+| 1–4 min | `npm ci` → `npm run dev` | `public/ort/` 自动生成，本地端口就绪 |
+| 4–5 min | 打开 `http://localhost:5173/` | 1280×800 一屏显示三代演进启动页，Network 面板无 `.onnx` 请求 |
+| 5–6 min | 点击进入 **YOLO11n 实验台** | 顶栏显示 `前向完成 · … ms · 拿到 26 个张量`，检测到 `bicycle` 与 `person` |
+| 6–7 min | 打开「网络结构图」，右上角快切 `v8n / 11n / 26n` | 同屏对比 `C2f`/`无 C2PSA 参考位` → `11 新增 C2PSA` → `26 NMS-Free / 无DFL / TopK 300×6` |
+| 7–8 min | 切到 **YOLO26n** 打开「检测头解剖」第 4 步 | 右栏显示 `跳过 NMS · 压掉 0 个重复框`，自动触发第 5 关探究实验通关提示 |
+| 8–9 min | 切回 **YOLO11n** 打开「C2PSA注意」与「反事实实验」 | 展示 `[1,2,100,100]` 真实注意力矩阵、手绘涂抹 23 层扰动传播与遮挡敏感度热力图 |
+| 9–10 min | 点击检测框触发因果回溯，打开「探究实验 0/5」或「新手引导」 | 点亮 `m16/m19/m22` 上游路径、三尺度锚点与 13 步交互引导 |
 
-### 复现验收
+### 生产构建与 14 个自动化探针验收
 
 ```powershell
-npm run build        # 生产构建
-npm run probe        # 主界面四视图 + 控制台错误
-npm run probe:head   # 检测头与 2100 个锚点
-npm run probe:replay # 前向回放与检测头阶段
-npm run probe:causal # 因果回溯进入引导 + m16/m19/m22 路径
+npm run build                 # 生产构建（Vite 8，约 1s）
+npm run probe                 # 主界面四视图 + 控制台零错误
+npm run probe:layers          # 逐层冒烟测试
+npm run probe:structure       # 结构图拓扑、跳连几何与排布切换
+npm run probe:head            # 检测头四步、2100 锚点不变量与 NMS 回放
+npm run probe:relations       # 层间关系、Concat 零差值(0.000000)与探针不变量
+npm run probe:replay          # 前向回放时间轴与检测头阶段
+npm run probe:causal          # 因果回溯 × 13 步新手引导全链路
+npm run probe:session         # 按需 fetches、串行队列与 AbortSignal 中止
+npm run probe:samples         # street / bus / zidane 三教学场景切换
+npm run probe:counterfactual  # 手绘反事实沙盒 Δconf 与 23 层 L2 扰动
+npm run probe:occlusion       # 遮挡敏感度扫描、Top-3 敏感区与中途取消
+npm run probe:attention       # m10 C2PSA Softmax 行和=1.000000 与双头差异
+npm run probe:challenges      # 5 关探究式互动实验自动判题（0/5 -> 5/5）
+npm run probe:polish          # 左侧 RMS 能量条、3D 金字塔跳连弧线与顶栏防溢出
 ```
 
-探针需在 `npm run dev` 运行期间执行，截图写到 `shots/`（已忽略）。
-完整依赖、模型契约与确定性论证见 [`docs/submission/TECHNICAL_REPORT.md`](docs/submission/TECHNICAL_REPORT.md)；
-真实 AI 对话快照见 [`docs/submission/AI_PROMPT_HISTORY.md`](docs/submission/AI_PROMPT_HISTORY.md)。
+> 所有探针均在 `npm run dev` 运行期间通过无头 Edge 执行（已同步指向 `http://localhost:5173/?model=yolo11n` 深链）。
 
-想自己重新导出模型（需要仓库里的 Python 环境）：
+### 重新导出与校验三代 ONNX（可选，需 Python 3.12）
 
 ```powershell
-npm run export:onnx  # .venv312 里跑 tools/export_onnx.py --imgsz 320
-npm run verify:onnx  # 与 torch 输出对比，验证导出正确
-npm run export:graph # 解析 ONNX 计算图，生成网络拓扑 public/models/graph.json
+npm run export:all        # 优先加载仓内 ultralytics-main (8.4.7) 导出三代可视化 ONNX
+npm run export:graph:all  # 从三代 ONNX 计算图自动解析生成 graph.json
+npm run verify:all        # 与 PyTorch 原生前向逐张量比对，含 YOLO26 Gather 索引零误差校验
 ```
 
-### 仓库里有什么
+### 仓库资产清单（约 49 MB，全部符合 GitHub 大小规范）
 
-入库（约 **20 MB / 80 个文件**）：
+- **已入库**：全部前端与工具源码（`src/`、`tools/`）、三代模型可视化 ONNX + `layers.json` + `graph.json` + 目录清单 `public/models/models.json`（最大单文件 `yolov8n/model.onnx` `12.71 MB`）、三张教学示例图（`public/samples/street.jpg`、`bus.jpg`、`zidane.jpg`）、完整竞赛文档与截图（`docs/submission/`）。
+- **已排除（可一键再生）**：`node_modules/`（`npm ci`）、`public/ort/`（`postinstall` 自动同步）、`dist/`（`npm run build`）、`.venv312/`、`shots/`、多余 `.pt` 权重。
 
-| 内容 | 说明 |
+---
+
+## 系统工作原理与核心模块
+
+```text
+启动概览页 (/, 0 ONNX预加载) ──按需选择 YOLOv8n / YOLO11n / YOLO26n──▶ URL ?model=<id>
+                                                                             │
+street/bus/zidane ──letterbox(114灰边,320×320)──▶ Float32 NCHW ──▶ ORT WASM Worker (串行队列 + AbortSignal)
+                                                                             │
+                                         24 / 26 / 28 个真实图输出张量 ◀───────┘
+       ┌─────────────────────────┬───────────────────────────┬──────────────────────────┐
+  单层/3D/前向回放          结构图/层间Concat验证        检测头双范式解剖          C2PSA注意力 / 反事实归因
+  (RMS能量+3D跳连弧线)     (通用U形布局+原地三代快切)   (DFL+NMS vs NMS-Free)     (手绘涂抹+遮挡热力图+5关闯关)
+```
+
+### 1. 启动概览页与多模型热切换（`LandingPage` + `ModelPicker`）
+
+- 根路径 `/` 仅读取 3 KB 的 `models.json`，不触发任何 ONNX 权重下载；三代卡片用统一的内联架构示意图（`Backbone → m10 注意力 → Head`）和能力胶囊呈现从 `C2f` → `C3k2 + C2PSA` → `端到端 NMS-Free` 的演进脉络。
+- 进入工作台后，可通过左上角 `ModelPicker` 或结构图右上角 `v8n | 11n | 26n` 分段条原地热切换模型（释放旧 WASM 会话、保留当前输入图并自动执行新模型前向推理），也可通过下拉菜单底部的「← 返回启动概览页」无损返回首页。
+
+### 2. 主工作台四视图、多教学场景与前向回放
+
+- **左侧流水线**：按 `Backbone / Neck / Head` 分组展示 26/27 个阶段，附算子语义色边、`ATTN` / `NMS-Free` 内联微标、跨层来路提示（如 `← m11 + m6`）及真实逐层 RMS 能量条。
+- **中间四视图**：`2D 特征图`（单通道/PCA/均值/最大/L2 + 悬停像素级真实读数）、`通道网格`（能量 Top-12）、`3D 特征金字塔`（Three.js 渲染全部层切片 + 来自 `graph.json` 的真实跨层跳连发光弧线 + 里程碑防重叠标签与快捷视角）、`3D 通道堆叠`（激活值直接驱动地形高度）。
+- **多教学场景图库**：顶栏内置 `street.jpg`（街景骑行，P4/P5 经典目标）、`bus.jpg`（公交与行人，P3 小目标与密集框对比）、`zidane.jpg`（人物领带，大小尺度并存），均基于 320 分辨率真实前向编写尺度看点，并支持拖拽上传任意本地图片。
+- **前向回放**：从 `input` 走到 `output` 再衔接检测头解码（锚点网格 → 候选框 → NMS 抑制 / 端到端直出），支持倍速、`空格`/`← →` 快捷键与左侧列表自动滚动同步。
+
+### 3. 真实 ONNX 网络结构图（通用 U 形布局 + 三代差异化）
+
+- `tools/export_graph.py` 解析真实 ONNX 计算图算子与外来张量，自动生成 `graph.json`（非人工手画）；`src/state/graphLayout.js` 的 `inferArchSlots` 按分辨率带（P1–P5）与阶段列（Backbone / FPN / PAN / Head）自动推导三代 U 形架构，使 `m6→m12`、`m4→m15` 等跳连平直呈现。
+- 针对三代架构差异叠加专属视觉语义微标：YOLOv8n 标注 `v8 · DFL+NMS` 并在 P5 末端绘制 `无 C2PSA（v11 新增）` 虚线参考位；YOLO11n 标注 `11 新增`；YOLO26n 标注 `26 改进`、`26 NMS-Free`、`无DFL`、`TopK 300×6`。
+
+### 4. 双范式检测头解剖（DFL + NMS vs. 端到端 NMS-Free）
+
+- **YOLOv8n / YOLO11n**：展示三路特征图（`1600 + 400 + 100 = 2100` 锚点）经置信度筛选后的重叠候选框，以及逐类贪心 NMS 抑制单步/自动回放。
+- **YOLO26n**：导出 `output0 [1,300,6]`（端到端 `xyxy`）、`headRawTensor`（`[1,84,2100]`）与 `headAnchorIndexTensor`（`[1,300,1]` int64 锚点回溯索引），自动隐藏 DFL 16-bin 叙事，第 4 步切换为 **端到端直出（NMS-Free）**（`跳过 NMS · 压掉 0 个重复框`），同时禁用主界面右侧 NMS IoU 滑块。
+
+### 5. `m10` C2PSA 双头真实自注意力剖析
+
+- 导出 `m10` 内部真实的 Softmax 权重矩阵 `/model.10/m/m.0/attn/Softmax_output_0`（形状 `[1, 2, 100, 100]`，对应 P5 `10×10` 空间网格的 2 个注意力头）。
+- 支持「单点关注 Q→K（含 Top-5 关注连线与数值读数）」「全局被关注度」与完整 `100×100` 矩阵联动，实时验证每行 Softmax 和严格等于 `1.000000` 并量化 `Head 0 vs Head 1` 的 L1 距离与余弦相似度。对无 C2PSA 的 YOLOv8n 自动置灰并给出架构原因提示。
+
+### 6. 反事实实验台（手绘沙盒 + 遮挡敏感度归因热力图）
+
+- **模式 A（手绘反事实沙盒）**：支持 114 灰块、纯黑遮挡、局部马赛克与确定性高斯噪声涂抹，以及 3 组快捷反事实实验；每次松手通过独立串行推理队列执行真实前向（不破坏主工作台状态），实时对比检测命运（`Δconf`、保留/骤降/消失/新增）、同层激活差值 `|Δ|` 与全网 23/24 层相对 L2 扰动传播曲线。
+- **模式 B（遮挡敏感度热力图）**：仅拉取轻量 `output0` 通道（省去二十余个中间大张量拷贝）对 `4×4` / `6×6` / `8×8` 网格逐格渐进扫描，渲染双极性掉分/增分热力图，可叠加 `4×stride` 近似感受野同屏对比，支持随时 `AbortSignal` 中断及将 Top-3 关键敏感区一键带入沙盒查看全网扰动传播。
+
+### 7. 检测框因果回溯、5 关探究实验与 13 步新手引导
+
+- **因果回溯**：点击画布或右栏任意检测框，立即映射 P3/P4/P5 格点投影与 `4×stride` 近似感受野，点亮结构图上游传播路径，并支持一键带该检测框直达反事实实验台。
+- **5 关探究式互动实验**：非阻塞悬浮抽屉内置 5 个由真实推理状态自动判题的实验——① 尺度分工侦探（`bus.jpg` P3 小目标）、② 验证 Concat 零计算本质（`maxDiff = 0.000000`）、③ 发现 C2PSA 双头分工、④ 最小破坏反事实挑战（带遮挡面积并集去重与星级评分）、⑤ 端到端 NMS-Free 观察（YOLO26n 第 4 步直出），进度本地持久化。
+- **13 步交互式新手引导**：每一步绑定真实 UI 状态，必须完成对应点击/悬停/实验操作才解锁下一步；启动时若处于非 YOLO11n 模型会自动切回标准教学基线 YOLO11n。
+
+---
+
+## 真实 vs. 推断（诚实边界声明）
+
+| 内容 | 性质与来源 |
 | --- | --- |
-| `src/` `index.html` `vite.config.js` `package*.json` `tools/` | 全部源码与配置 |
-| `public/models/yolo11n_vis.onnx` | 10 MB，跑起来必需，已入库 |
-| `public/models/layers.json` `public/samples/street.jpg` | 层清单与示例图 |
-| `public/models/graph.json` | 约 10 KB，网络拓扑（节点 + 连边），结构图必需 |
-| `ultralytics-main/ultralytics/yolo11n.pt` | 5.4 MB，只为「重新导出 ONNX」保留 |
-
-不入库（`.gitignore` 已排除，都能一条命令再生）：
-
-| 内容 | 体积 | 怎么回来 |
-| --- | --- | --- |
-| `node_modules/` | 240 MB | `npm install` |
-| `.venv/` `.venv312/` | 1.0 GB | 重建 Python 环境（仅重新导出模型时才需要） |
-| `dist/` | 121 MB | `npm run build` |
-| `public/ort/` | 82 MB | `npm install` 的 postinstall 自动执行 `tools/sync-ort.mjs` |
-| `ultralytics-main/`（除权重） | 25 MB | 从上游仓库重新拉取 |
-| `shots/` | — | `npm run probe` 生成的截图与无头浏览器 profile |
-
-验过一遍：把入库文件复制到空目录后执行 `npm install` → `npm run dev`，模型加载正常、前向 165 ms、25 个张量齐全、四个视图均无报错。
+| 三代模型逐层激活张量、统计、热力图、检测框 | **真实** 预训练 ONNX 权重本地前向计算结果 |
+| 结构图连边、跨层跳连与 Concat 通道归属顺序 | **真实** ONNX 计算图自动提取（`maxDiff = 0.000000` 可逐元素验证） |
+| `m10` C2PSA 注意力矩阵（`[1,2,100,100]`） | **真实** Softmax 输出（仅作用于 `m10` Split 后一半通道，不等同整网梯度归因） |
+| 反事实沙盒 `Δconf`、同层 `|Δ|` 与遮挡敏感度热力图 | **真实** 输入像素干预后的前向结果（非反向传播 Grad-CAM 梯度） |
+| YOLO26n 端到端直出与锚点回溯索引 | **真实** One-to-One `output0 [1,300,6]` 与 `Gather` 索引（导出校验 `0.000e+00`） |
+| 近似感受野虚线框（`4 × stride`） | **教学近似估算**，用于直观比较 P3/P4/P5 覆盖尺度，非严格有效感受野 |
+| 结构图 U 形排布坐标与层中文说明 | **可视化排布与教学解释**，连边与张量形状完全以 ONNX 事实为准 |
+| 前向回放时间轴顺序与 NMS 8 段拆分 | **讲解顺序 / 展示切分**，逐类贪心 NMS 判定与被压框集合均来自真实解码 |
 
 ---
 
-## 它是怎么工作的
+## 目录结构（精简）
 
-```
-street.jpg ──letterbox(114灰边,320×320)──▶ Float32 NCHW ──▶ ONNX Runtime (wasm)
-                                                              │
-                          24 个图输出 + output0 ◀──────────────┘
-                                    │
-        ┌───────────────────────────┼────────────────────────────┐
-   逐层统计/RMS 通道能量       检测解码 + NMS              可视化渲染
-   （右侧统计面板）           （检测结果面板）       （2D 热力图 / 3D 堆叠）
-```
-
-一次前向大约 **180 ms**（CPU / wasm，4 线程），拿到 25 个张量。
-
-### 模型契约
-
-`tools/export_onnx.py` 把 YOLO11 的中间张量加进 ONNX 的 `graph.output`：
-
-- 输入：`images` `[1, 3, 320, 320]` float32（动态维度）
-- 输出：`output0` `[1, 84, 2100]`（4 个框坐标 + 80 类分数，DFL 已在导出时解码）
-- 另外 23 个输出：`/model.0/act/Mul_output_0` … `/model.22/cv2/act/Mul_output_0`
-- 附带 `images` 本身作为输出，方便直接查看预处理后的输入张量
-
-`public/models/layers.json` 描述这 27 个阶段（input / pre / m0…m23 / output），
-包含模块名、stride、所属分组和一段中文说明。
-
----
-
-## 界面
-
-- **左侧 流水线**：backbone / neck / head 分组的 27 个阶段。点选任意层，右侧条形长度表示该层激活的 RMS 能量（检测头 logits 量级过大，已排除在归一化之外）。
-  多路输入的层（颈部 Concat、Detect）会标出来路提示 `← m11 + m6`，一眼看出这不是一条直线。
-- **中间 视口**：四个视图
-  - `2D 特征图`：单通道 / PCA 三通道合成 / 通道均值 / 最大值 / L2，可叠加原图、叠加检测框，鼠标悬停可读出**某个像素的真实激活值**，底部有色标图例与显示区间。
-  - `通道网格`：按能量排序的前 12 个通道小图矩阵，一眼看出特征分化。
-  - `3D 特征金字塔`：每一层的特征图作为一块切片，沿深度斜向堆成一摞，点击切片切换选中层。
-  - `3D 通道堆叠`：把选中层能量最高的若干通道叠成多层「地形图」，**激活值直接做高度位移**，可调起伏幅度。
-- **视口顶部 前向回放条**：一条从 `input` 走到 `output`、再走进检测头的时间轴。`▶ 前向回放` 按 0.5× / 1× / 2× 逐步推进
-  （每层约 0.9 秒 ÷ 倍速），走到最后一步自动停，再按一次就从 `input` 重来；`◀ ▶` 单步、`⏮` 回起点，
-  也可以直接点时间轴上任意一段跳到那一步。
-  27 个层之后还接着**检测头那几个阶段**（琥珀色一段）：锚点网格 → 候选框 → NMS 抑制 × 8 → 最终框，
-  见下面「前向回放」一节。播放时**左侧列表同步高亮并自动把当前行滚进视野**，走过的层留一道绿色左标；
-  `空格` 播放 / 暂停，`← →` 单步（浮层打开或焦点在输入框里时不抢键）。
-- **整屏 网络结构图**：`架构图`（默认，纵向按分辨率、横向按处理阶段，颈部是 U 形）/ `依赖图`（横排紧凑版）两种排布，见下一节。
-- **整屏 层间关系**：`A/B 对比`（两块画布共用缩放、平移与探针，专治 Upsample / Concat 前后）与 `跳连拆解`（跨层跳连把哪一段通道搬到了哪一层，并用真实激活验证），见下面「层间关系」一节。
-- **整屏 检测头解剖**：把 `output0` 拆回 2100 个锚点，讲清「特征图 → 锚点 → 分类分数 → 阈值 → NMS → 框」这条链路，见下面「检测头解剖」一节。
-- **检测框因果回溯**：点击 2D 画布中的真实检测框，或右侧「检测结果」里的任意一行，会高亮该框在 P3/P4/P5 三个尺度上的位置投影，并在输入图上画出锚点格位与近似感受野；同时自动打开网络结构图，点亮 `m16/m19/m22 → 颈部 → 骨干` 的真实上游路径。
-- **右侧 控制面板**：配色（viridis/inferno/turbo/ice/灰度/冷暖）、伽马、显示区间（百分位/minmax）、通道、堆叠间距、通道数量、置信度阈值与 NMS IoU。
-- **右侧 统计面板**：选中层的均值/标准差/极值/RMS/正值占比，以及通道能量排行。
-- **新手引导**：顶栏的 `新手引导` 入口会启动一组可操作任务，覆盖界面地图、单层热力图、控制面板、3D 视图、网络结构图、层间关系、检测头解剖、检测框因果回溯与前向回放。
-
-### 新手引导
-
-引导不是一张静态说明书：每一步会高亮真实控件，要求用户完成一次点击、悬停或参数修改，
-检测到对应状态变化后才允许继续。打开结构图、层间关系或检测头解剖时，同一张任务卡会切换成观察说明，
-离开该步时自动关闭浮层。支持“上一步”、本步跳过、随时退出和 `Esc` 返回；完成后会在本地记录状态，
-下次入口显示为“复习引导”。
-
-### 真实 vs. 推断
-
-| 内容 | 来源 |
-| --- | --- |
-| 每层张量数值、形状、统计、热力图 | **真实** 权重前向结果 |
-| 检测框、类别、置信度 | **真实** NMS 解码结果 |
-| PCA / 通道能量 / 高斯起伏 | 对真实张量的后处理 |
-| 层的语义说明（`layers.json` 的 `desc`） | 人工撰写，属解释性文字 |
-| 结构图的连边（含 6 条跨层跳连） | **真实** ONNX 计算图自动提取，非人工绘制 |
-| 结构图里节点落在哪一行哪一列 | 按 YOLO11 的模块语义手工归档（`ARCH_SLOTS`），属人工排布 |
-| 锚点网格、类别概率热力图、NMS 抑制过程 | **真实** `output0` 的解码过程，与界面上的检测框同一份代码 |
-| 前向回放里检测头那几步画的候选框与抑制状态 | **真实** `output0` 的解码结果：候选框、谁被谁压掉，与「检测头解剖」共用同一份实现 |
-| 层间关系里两块画布的图像与探针读数 | **真实** 一次前向的两层激活，坐标系统一在 letterbox 后的输入图上 |
-| Concat 的通道归属（哪一段来自哪一层） | **真实** ONNX 算子的输入顺序（`graph.json` 连边顺序即算子输入顺序） |
-| 段内 L2 能量占比、源层与目标层的逐通道差值 | 对真实张量的计算；差值为 0 可直接验证「Concat 只搬运、不计算」 |
-| 前向回放的推进顺序 | 按 `layers.json` 的书写顺序，是**讲解顺序**而非真实执行时序；回放只切换「看哪一层」的选中项，不会重跑网络 |
-
----
-
-## 网络结构图（真实拓扑）
-
-左上角 **网络结构图** 按钮打开整屏的结构视图。它不是按 `layers.json` 顺序画的一条线，
-而是 `tools/export_graph.py` 解析 `yolo11n_vis.onnx` 的 **581 个算子**、按 `/model.<N>/` 前缀
-归并成 24 个模块，再统计每个模块真正吃进的外来张量，由此得到 **32 条连边**，其中
-**6 条是跨层跳连**（排布参考 YOLO11 官方架构，但节点与连边以 ONNX 为准）：
-
-| 跳连 | 跨度 | 张量 | 含义 |
-| --- | --- | --- | --- |
-| m6 → m12 | 跨 6 层 | 128×20×20 | 骨干 P4 直接进颈部 Concat |
-| m4 → m15 | 跨 11 层 | 128×40×40 | 骨干 P3 直接进颈部 Concat |
-| m13 → m18 | 跨 5 层 | 128×20×20 | 颈部内部再融合 |
-| m10 → m21 | 跨 11 层 | 256×10×10 | 骨干 SPPF/C2PSA 进颈部 Concat |
-| m16 → m23 | 跨 7 层 | 64×40×40 | P3 特征直送 Detect |
-| m19 → m23 | 跨 4 层 | 128×20×20 | P4 特征直送 Detect |
-
-### 两种排布
-
-右上角切换（默认 **架构图**）：
-
-- **架构图** —— 与 YOLO11 官方架构同构：**纵向是分辨率，横向是处理阶段**。
-  - 最左 `骨干 Backbone`：input / pre / m0…m10 一路向下，stride 逐级翻倍，左侧标出 P1/2 → P5/32 的尺度带。
-  - 中间两列是颈部，按**真实方向**画成 U 形：`自顶向下 (FPN)` 由下往上（m11 Upsample → m16），
-    `自底向上 (PAN)` 由上往下（m17 Conv s2 → m22 C3k2）。
-  - 最右 `检测头 Head`：m23 Detect 同时接 P3 / P4 / P5 三路，再输出 decoded 张量。
-  - 按算子类型上色（Conv 蓝 / C3k2 橙 / Concat 绿 / Upsample 粉 / SPPF 紫 / Detect 黄）。
-  - **6 条跳连因此变成横线**：`m6→m12`、`m4→m15` 与骨干同高，是笔直的一横，
-    一眼就能看出颈部 Concat 到底融了骨干哪一层的特征。
-- **依赖图** —— 原来的紧凑排布：按最长路径深度横排、backbone / neck / head 分三行，适合快速纵览顺序。
-
-校对方式：`ARCH_SLOTS` 把 26 个阶段手工归档到 4 列 × 6 条尺度带，
-但连边仍全部来自 `graph.json`，两边可以逐条对上；
-`npm run probe:structure` 会断言 `m6→m12`、`m4→m15` 在屏幕上确实画成了横线（`dy = 0`）。
-
-交互方式：
-
-- 滚轮缩放、拖背景平移、**拖节点自由摆位**（只改排布，不动数据）。
-- 右上角 `架构图 / 依赖图` 切换排布，切换后自动重新适配窗口。
-- 点节点 = 选中该层：图上蓝色高亮它的全部上游依赖、绿色高亮下游流向，其余压暗。
-- 右侧详情给出张量形状、数值统计、可点击的「输入来自 / 输出流向」列表，以及 6 条跳连清单一键跳转。
-- 「回中间查看这一层的数据」关掉浮层，中间视图就停在刚选的那层上，左侧列表同步选中。
-- 详情里的 **PCA / 单通道 / 均值** 可换预览图的通道合成方式（与右侧控制面板的「切片配色」是同一个设置）。
-- 缩放到 62% 以上才显示模块名与形状，32% 以上才显示节点编号，避免缩小时糊成一团。
-
-> 拓扑是从 ONNX 图里算出来的，不是照着论文画的；模块归属、`span`、连边都可复现（`npm run export:graph`）。
-
----
-
-## 检测头解剖（特征图 → 锚点 → 分类 → NMS）
-
-顶栏 **检测头解剖** 按钮打开整屏视图（选中 `m23` 或 `output` 时，中间视口的提示条里也有同一个入口）。
-它只讲一件事：**检测头是怎么把三张特征图变成一个检测框列表的**。
-数据全部来自同一次前向的 `output0`（`[1, 84, 2100]`），和中间视图里显示的框共用同一份解码代码
-（`src/model/detect.js` 的 `decodeCandidates` + `nmsTrace`）—— 所以改阈值只重算解码，不会重跑网络。
-
-左边是四个步骤，中间是那块 2100 个格点的画布，右边是当前选中格点的真实读数：
-
-- **① 特征图 → 分支**：颈部交给检测头的三路特征图（`m16` 64×40×40 / `m19` 128×20×20 / `m22` 256×10×10）
-  各自独立地投影出「框回归 64 通道（4 个方向 × 16 个 DFL bin）+ 类别分数 80 通道」，拼起来就是每格 84 个数。
-  右侧会拿这张图里**分数最高的那个格点**举例，给出它解出的 `cx, cy, w, h` 和判成的类。
-- **② 锚点网格**：2100 个格点 = **1600（P3, 40×40）+ 400（P4, 20×20）+ 100（P5, 10×10）**，
-  按 stride 铺回 letterbox 图像上，每个格子正好是图像上 `stride × stride` 像素的一块。
-  着色可在「每格最高类分数」与「指定类概率」之间切换（点右侧类别排行即换），点的每一格都会读出
-  它的 4 个框回归量、80 个类别分数，以及它在 NMS 里的最终命运。
-- **③ 置信度筛选**：分数 ≥ 阈值的格点成为候选。这里能直接看到「一个目标周围的很多格子同时响应、
-  框还互相叠着」—— 这正是下一步要处理的问题。
-- **④ NMS 抑制**：逐类贪心抑制的回放。绿色 = 保留，蓝色 = 当前正在判定的框，红色虚线 = 被它压掉的重复框；
-  可以单步，也可以自动播放，右侧日志记录每一步保留了谁、压掉了几个。
-
-底部漏斗把整条链路串起来：`3 张特征图 → 2100 个锚点 × 84 个数 → N 个候选 → M 个框`。
-`npm run probe:head` 会端到端跑一遍：逐阶段切换、点格点、单步与自动播放 NMS、从检测头那层再进来一次。
-
-> 格点序号与网格坐标的对应（`output0` 按 P3 → P4 → P5 拼接、同尺度内行优先展平）不是猜的：
-> 它满足一条可断言的不变量 —— `cx = 格点中心 + (右距 − 左距) / 2`，而左右距都落在框内，
-> 所以**框中心偏离格点中心不会超过半个框宽**。`npm run probe:head` 会逐尺度点若干格点、
-> 用右侧面板上的真实读数去验这条不变量（当前示例图 12/12 通过）。拼接顺序或展平方式一旦搞错，
-> 几乎必然被打破。
-
----
-
-## 层间关系（A/B 对比 + 跳连拆解）
-
-顶栏 **层间关系** 按钮打开整屏视图。它补的是前面所有视图都缺的那条轴：**层与层之间发生了什么**。
-单层视图回答「这一层长什么样」，这一页回答「两层之间是放大、拼接，还是原样搬运」。
-入口有三个：顶栏按钮、结构图右侧每条跳连旁边的「拆解」按钮、以及选中颈部拼接层时中间视口顶部提示条里的「拆开看」。
-
-**A/B 对比**：同一张图、同一次前向，左右两块画布，缩放 / 平移 / 探针全部联动，可任选两层。
-坐标系固定在 letterbox 之后的输入图空间，所以 `m10`（256×10×10）与 `m11`（256×20×20）并排时，
-看到的是**同一块图像区域的两套采样密度**：鼠标停在一处，两块画布各自报出自己格点的真实激活值，
-格点下标正好差 2 倍。左侧「常见对照」里的 12 组组合是从真实连边推出来的
-（`Upsample 前后` / `Concat 前后（第 1 路）` / `跳连汇入 Concat` / `浅层 vs 深层` / `骨干 vs 颈部输出`）。
-
-**跳连拆解**：点一条跨层跳连（如 `m6 → m12`），并排显示源层与汇入层，并给出**通道归属** ——
-`m12` 的 384 个通道里 `0–255` 来自 `m11`（上采样后的深层）、`256–383` 来自骨干 `m6`（浅层细节），
-33% 的通道是这条跳连搬过来的；右侧同时给出每一段的 **L2 能量占比**（`m6` 这一段占 39.3%），
-通道数与能量并排，才看得出「多」和「强」不是一回事。目标显示范围切到「只看这一段」时，
-右图就是源层那一摞通道的均值图，与左图逐点一致。
-
-> 通道归属不是猜的：`graph.json` 的连边顺序**就是** ONNX 算子的输入顺序（`tools/export_graph.py`
-> 按 `node.input` 去重保序生成），切分点直接由各路通道数累加得到。
-> 而且这条结论可以被验证 —— 源层各通道与目标层对应通道**逐元素差值必须为 0**（Concat 只搬运、不计算）。
-> `npm run probe:relations` 会检查这个差值，当前示例图上为 `0.000000`；
-> 它同时验证探针不变量（同一图像位置在两层里的格点下标相差整数倍）与 Upsample 的数值不变性（4/4 通过）。
-
-底部摘要条把 `A → B` 的形状变化摊开（空间分辨率 / 通道数 / 张量元素，以及放大还是不变），
-四个颈部 Concat（`m12` / `m15` / `m18` / `m21`）都拆得出段；`m23`（Detect）的三路输入空间尺寸不同，
-属于并行分支而不是通道拼接，这时页面会明说拆不开，而不是硬凑一张图。
-
----
-
-## 前向回放（时间轴）
-
-视口顶部有一条**前向回放条**，把 27 个阶段摊成一条从左到右的时间轴：`input → pre → m0 … m23 → output`。
-`▶ 前向回放` 从当前层往后逐层推进（0.5× / 1× / 2×，1× 约 0.9 秒一层），到 `output` 自动停，
-在最后一层再按一次就从 `input` 重来；`◀ ▶` 逐层，`⏮` 回起点，点时间轴上任意一段直接跳到那一层。
-`空格` 播放 / 暂停，`← →` 逐层（整屏浮层打开、或焦点在输入框 / 下拉框里时，快捷键让位）。
-
-回放只做**一件事**：不停切换当前选中的层。所以它不需要任何新数据 —— 每层的张量在这次前向里早就都算好了，
-中间视口、右侧统计面板、左侧流水线都只是跟着 `selectedId` 走。左侧列表会同步高亮当前行并自动滚进视野，
-走过的层留一道绿色左标（`is-passed`），一眼看出「已经放到哪儿了」。
-
-> 这条时间轴是**沿主干的讲解顺序**（`layers.json` 的书写顺序），不是真实的执行时序：真实网络里 `m12`
-> 同时吃 `m6` 与 `m11`，并行分支谁先算完并不确定 —— 要看真实的分支与跳连，用结构图与层间关系两个模块。
-> `npm run probe:replay` 会端到端验一遍：时间轴段数与层数一致、播放确实在推进、中途手点别的层能无缝接管、
-> 倍速 / 键盘 / `⏮` 都对，以及左列表的高亮与自动滚动跟得上（1280 宽的窄窗口下不撑破布局）。
-
-### 检测头阶段（回放的后半程）
-
-走到 `output` 之后回放没有停：它接着走**检测头解码**的那几步，把「2100 个锚点是怎么变成右边那 2 个框的」放给你看。
-这 11 段用琥珀色和层区分开，画布也从特征图换成 letterbox 之后的输入图 + 真实框：
-
-- **锚点网格**：三路特征图并排（`m16` P3 40×40 / `m19` P4 20×20 / `m22` P5 10×10），
-  格点按各自的最高类分数着色 —— 一眼看出「检测头不是生成网格，而是对特征图的每个位置各做一次预测」。
-- **置信度筛选**：每个锚点取分数最高的那个类，≥ 阈值的留下成为**候选框**（候选按类别上色）。
-  这一屏专门用来暴露问题：一个目标周围的许多格点会同时响应，框叠成一堆，数量远多于真实目标。
-- **NMS 抑制 × 8**：逐类贪心抑制的过程。绿 = 保留，红虚线 = 被同类高分框压掉，蓝 = 接下来要判定的那个，
-  灰 = 还没轮到。**进度按「动作」切分**（保留一个框、压掉一个框各算一个动作），
-  所以哪怕整幅图只有 2 次保留，也能把「一个框压掉周围 8 个重复框」拆开慢慢放。
-- **最终输出**：抑制后剩下的框，坐标反算回原图 —— 和右侧「检测结果」面板里的那几条是同一份数据。
-
-> 检测头阶段用的是 **2D 画布**，所以走进这一步时视图会自动切回 `2D 特征图`；点任意标签页或左侧任意层就退出该阶段
-> （回放停在 `output` 那一层）。左侧列表在检测头阶段把 27 个层全部标成「已走过」，选中行停在 `output`。
-> 「分 8 段」是**展示用的切分**，NMS 本身的顺序（逐类、按分数从高到低贪心）是真实的。
-
----
-
-## 目录结构
-
-```
-index.html              入口
+```text
 src/
-  App.jsx               状态编排：加载模型 → 预处理 → 前向 → 分发可视化
+  App.jsx                     主应用状态编排、URL 深链、按需加载与模型热切换
   state/
-    graphLayout.js      拓扑 → 二维布局（架构图分列分带 / 依赖图分行 + 贝塞尔连边）
+    graphLayout.js            通用 U 形架构自动推演 (inferArchSlots) + 依赖图布局
+    challenges.js             5 关探究式互动实验自动判题状态机
   model/
-    runner.js           ORT 执行器（Worker / 主线程共用）
-    ortWorker.js        Web Worker 外壳
-    session.js          会话封装，Worker 不可用时退回主线程
-    preprocess.js       ultralytics 一致的 letterbox + NCHW 归一化
-    detect.js           output0 解码 + 逐类 NMS（decodeCandidates / nmsTrace 可单独调用）
-    headAnatomy.js      检测头解剖：锚点网格换算、类别统计、单格读数
-    headReplay.js       前向回放的检测头阶段：候选框、NMS 分段、每步该画哪些框
-    relations.js        层间关系：Concat 通道切分、段内能量、逐通道差值、形状对比
-    layers.js           资源路径 + layers.json 加载
-  viz/
-    field.js            统计、百分位归一化、通道能量、PCA 合成
-    colormap.js         伪彩色表
-    render.js           标量场 → canvas
-    FeatureCanvas.jsx   2D 视图
-    ChannelGrid.jsx     通道网格
-    VolStack.jsx        Three.js 3D 堆叠（金字塔 / 通道地形）
-    GraphView.jsx       SVG 网络结构图（缩放 / 平移 / 拖节点 / 高亮依赖路径）
-    AnchorGrid.jsx      锚点网格画布（格点热力图 / 网格线 / 检测框 / NMS 状态着色）
-    HeadStage.jsx       检测头阶段的画布（三路锚点网格 / 候选框 / NMS 各步的框）
-    SyncPair.jsx        A/B 双联画布（共享缩放 / 平移 / 探针，坐标系固定在输入图空间）
-  components/
-    PipelineList.jsx    左侧流水线（带多路输入来路提示）
-    ReplayBar.jsx       视口顶部的前向回放条（时间轴 / 播放 / 逐层 / 倍速）
-    StructureOverlay.jsx 整屏结构图浮层（排布切换 + 节点详情）
-    HeadAnatomy.jsx     整屏检测头解剖浮层（四个步骤 + 锚点网格 + 格点读数 + NMS 回放）
-    LayerRelations.jsx  整屏层间关系浮层（A/B 对比 + 跳连拆解 + 通道段占比与验证）
-    GuidedTour.jsx      新手引导任务卡、聚光灯定位与步骤状态机
-    ……                  控制面板、检测结果、统计面板
+    layers.js                 models.json 目录与各代 layers/graph 加载 + normalizeArch 契约兜底
+    runner.js / ortWorker.js  ORT WASM 执行器（按需 fetches、int64 拷贝修复、会话释放）
+    session.js                串行队列、AbortSignal 中止与 switchSession 热切换
+    detect.js                 双范式检测解码（DFL+NMS / YOLO26 端到端 xyxy）
+    headAnatomy.js / headReplay.js  双范式检测头解剖与回放状态计算
+    relations.js              Concat 通道切分、能量占比与零差值验证
+    attention.js              m10 C2PSA Softmax 解析、熵与双头差异统计
+    counterfactual.js         涂抹干预、面积并集去重、Δconf 命运对比与逐层 L2 传播
+    occlusionScan.js          output0 轻量通道渐进遮挡扫描引擎
+    causalTrace.js            跨代检测框三尺度锚点与结构图上游路径回溯
+    samples.js                street / bus / zidane 三套教学场景配置
+  viz/                        2D/3D/SVG 渲染组件（FeatureCanvas, VolStack, GraphView, AnchorGrid, SyncPair, OcclusionMap 等）
+  components/                 LandingPage, ModelPicker, StructureOverlay, HeadAnatomy, LayerRelations,
+                              AttentionLab, CounterfactualLab, ChallengeDrawer, GuidedTour, ControlPanel 等
 public/
-  models/               yolo11n_vis.onnx + layers.json
-  ort/                  onnxruntime-web 运行时（postinstall 自动同步）
-  samples/street.jpg
+  models/                     models.json + yolov8n/ + yolo11n_vis.onnx + layers/graph.json + yolo26n/
+  samples/                    street.jpg, bus.jpg, zidane.jpg
+  ort/                        onnxruntime-web WASM 运行时（postinstall 自动生成）
 tools/
-  export_onnx.py        导出带中间层的 ONNX
-  export_graph.py       解析 ONNX 计算图 → 网络拓扑 graph.json
-  verify_onnx.py        与 torch 结果比对
-  sync-ort.mjs          同步 wasm 运行时
-  probe.mjs             用 Edge 做端到端验证（控制台日志 + 四个视图截图）
-  layers.mjs            逐层冒烟测试（input / pre / m0 / m12 / m22 / output）
-  probe-structure.mjs   结构图冒烟测试（节点 / 连边 / 跳连几何 / 排布切换 / 拖动 / 预览源切换）
-  probe-head.mjs        检测头解剖冒烟测试（四步切换 / 点格点 / NMS 单步与自动播放 / 两个入口）
-  probe-relations.mjs   层间关系冒烟测试（探针不变量 / 缩放联动 / Concat 只取源段 / 跳连拆解 / 三个入口）
-  probe-replay.mjs      前向回放冒烟测试（时间轴段数 / 播放推进 / 手动接管 / 倍速 / 键盘 / 左列表同步与滚动
-                         / 检测头阶段：三路锚点网格、候选框数量、NMS 逐段压框、最终框与右侧面板一致）
-  probe-causal-tour.mjs 因果回溯 × 引导冒烟测试（第 10/12 步、三路头节点、路径高亮、离开步骤清理）
+  model_registry.py / export_onnx.py / export_graph.py / verify_onnx.py   三代模型导出与校验管线
+  probe*.mjs                  14 个无头 Edge 端到端自动化验收探针
+docs/submission/              国赛提交全套材料（技术文档源与 PDF、Git 日志、Prompt 快照、视频脚本、高清截图）
 ```
 
 ---
 
 ## 已知限制
 
-- 只支持 CPU（wasm）执行；WebGPU 后端未启用。
-- 模型按 `imgsz=320` 导出，位置编码与锚点数量（2100）与之绑定；换尺寸需重新导出。
-- 3D 金字塔的「单通道」配色对所有层使用同一个通道索引，不同层的通道语义并不对齐，仅作参考。
-- `public/ort` 下的 wasm 从本地加载（CDN 不可达），构建产物因此偏大，属预期行为。
-- 结构图的模块划分依赖导出时张量名的 `/model.<N>/` 前缀；若改用别的方式导出 ONNX，需要重跑 `npm run export:graph` 校对。
-- 结构图里 `rank`（深度层级）由最长路径松弛算出，仅用于排序与标注，不代表计算依赖的先后约束。
-- 架构图的「哪个节点落在第几列第几行」是人工归档在 `ARCH_SLOTS` 里的（依据 YOLO11 的模块语义），
-  连边则完全来自 ONNX。若换一份骨干/颈部结构，需要同步改这张表；表里的 26 个阶段会被逐一放到画布上，
-  缺一个就会在图上少一块。
-- 检测头解剖里的框回归量是**导出时就已经解码过的** `cx, cy, w, h`，所以看不到 16 个 DFL bin 的分布；
-  想看 bin 分布需要在 `tools/export_onnx.py` 里把 `cv2` 的 64 通道输出也加进 `graph.output` 再重新导出。
-- 检测头解剖的「候选」按分数截断在 300 个（与解码时的 `preNmsTop` 一致），阈值调得很低时不会显示全部格点。
-- 层间关系不做通道配对意义上的「差异图」：两层的通道语义并不一一对应，逐点相减只能得到一张好看但没有意义的图。
-  能诚实地做的对比是「同一块图像区域的格点读数」「同一段通道的逐元素差值」和「段内能量占比」。
-- 层间关系的通道归属依赖 `graph.json` 的连边顺序；重新导出 ONNX 后需要重跑 `npm run export:graph` 校对。
-- 检测框因果回溯里的「近似感受野」按 `4 × stride` 估算，用于比较三个尺度的空间覆盖范围，并不是逐层卷积核推导出的严格理论感受野。
-- 「只看来自源层的那一段」只在该层确实按通道拼接时成立（各路空间尺寸相同、通道数之和等于输出通道数）；
-  对 `m23`（Detect）这种三路输入尺寸不同的层会明确显示「拆不开」。
-- 前向回放的顺序取自 `layers.json`，是**沿主干讲解的先后**，不是真实的执行时序：真实网络里 `m12` 会同时吃 `m6`
-  与 `m11`，并行分支谁先算完并不确定。真实的分支与跳连请看结构图与层间关系两个模块。
-- 回放每推进一步都会重画一次 2D 画布，1× 走完 27 层约 2.4 秒；想细看某一层直接点它即可（不打断回放，回放从那层继续）。
-- 回放里的检测头阶段是**层阶段之后的加演**：它用的还是这一次前向的 `output0`，不会重跑网络，改阈值只重算解码。
-  该阶段只在 2D 画布上有效，走进它会自动切回 `2D 特征图`，点标签页或左侧任意层即退出。
-- 检测头阶段把 NMS 切成 8 段是**展示用的**：整幅图常常只有两三次保留，按「第几步」切就只有两三段，
-  所以改成按「动作」均分（保留一个框、压掉一个框各算一个动作）。逐类贪心抑制本身的顺序是真实的。
-- 回放条上的段数不是固定的 38：检测头那几段随置信度阈值变化（候选框、保留次数、动作次数都会变），阈值极高时只剩锚点与最终输出两段。
+1. 运行时使用 CPU WebAssembly（最多 4 线程），未启用 WebGPU；在低配设备上 6×6 遮挡扫描约需 6–10 秒（已支持中途取消并保留已扫结果）。
+2. 三代模型均按 `imgsz = 320` 导出，位置编码与 2100 锚点网格与之绑定；修改输入尺寸需重跑 `npm run export:all`。
+3. 浏览器的 `onnxruntime-web` WASM 静态文件放在本地 `public/ort/` 以保证断网/校园网环境 100% 可复现，因此 `dist/` 构建产物偏大属预期行为。
+4. YOLOv8n / YOLO11n 的框坐标在 ONNX 导出时已由内部 `DFL` 模块解码为 `cx, cy, w, h`，因此检测头解剖中不直接展示 16-bin 离散概率分布；而 YOLO26n 原生 `reg_max = 1` 无 DFL，页面已按真实模型特性区分说明。
+5. `m10 C2PSA` 仅作用于 `m10` 内部 Split 拆出的半数通道（`128 / 256`）且运行在 `10×10` 粗网格，其权重反映的是自注意力块的空间加权路由，不等同于输入像素级梯度归因。
